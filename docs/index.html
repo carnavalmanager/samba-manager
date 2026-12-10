@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="pt-BR" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#090B10" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <title>Apoteose Manager — Simulador de Carnaval RJ & SP</title>
+    <meta
+      name="description"
+      content="Simulador e gerenciador oficial do Carnaval do Rio de Janeiro e de São Paulo com ligas reais, mercado de segmentos, conselho arbitral e apuração ao vivo."
+    />
+    <meta property="og:title" content="Apoteose Manager — Simulador de Carnaval RJ & SP" />
+    <meta
+      property="og:description"
+      content="Gerencie agremiações, negocie profissionais no mercado do samba e viva a tensão da apuração na Sapucaí e no Anhembi."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script type="module" crossorigin src="./assets/index-XHfH99lG.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-CVp0QZnU.css">
+  </head>
+  <body
+    style="background-color:#090B10;color:#F1EFEA;"
+    class="bg-[#090B10] text-[#F1EFEA] antialiased selection:bg-[#D4AF37]/30 selection:text-[#F8E7A8]"
+  >
+    <noscript>
+      <div style="padding:2rem;text-align:center;font-family:sans-serif;color:#F1EFEA;background:#090B10;">
+        Ative o JavaScript no seu navegador para jogar o Apoteose Manager.
+      </div>
+    </noscript>
+    <div id="root"></div>
+    <script>
+      (function () {
+        if (
+          location.hostname.endsWith('.github.io') &&
+          document.querySelector('script[src="/src/main.tsx"]')
+        ) {
+          var base = location.pathname.endsWith('/')
+            ? location.pathname
+            : location.pathname.replace(/\/[^/]*$/, '/');
+          location.replace(base + 'docs/');
+        }
+      })();
+    </script>
+  </body>
+</html>

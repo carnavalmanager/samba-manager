@@ -1,0 +1,6 @@
+{
+  "name": "Apoteose Manager — Carnaval RJ & SP",
+  "description": "Simulador e gerenciador oficial do Carnaval do Rio de Janeiro e de São Paulo com ligas reais, mercado de segmentos, conselho arbitral e apuração ao vivo.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

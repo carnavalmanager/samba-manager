@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="pt-BR" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#090B10" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <title>Apoteose Manager — Simulador de Carnaval RJ & SP</title>
+    <meta
+      name="description"
+      content="Simulador e gerenciador oficial do Carnaval do Rio de Janeiro e de São Paulo com ligas reais, mercado de segmentos, conselho arbitral e apuração ao vivo."
+    />
+    <meta property="og:title" content="Apoteose Manager — Simulador de Carnaval RJ & SP" />
+    <meta
+      property="og:description"
+      content="Gerencie agremiações, negocie profissionais no mercado do samba e viva a tensão da apuração na Sapucaí e no Anhembi."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body
+    style="background-color:#090B10;color:#F1EFEA;"
+    class="bg-[#090B10] text-[#F1EFEA] antialiased selection:bg-[#D4AF37]/30 selection:text-[#F8E7A8]"
+  >
+    <noscript>
+      <div style="padding:2rem;text-align:center;font-family:sans-serif;color:#F1EFEA;background:#090B10;">
+        Ative o JavaScript no seu navegador para jogar o Apoteose Manager.
+      </div>
+    </noscript>
+    <div id="root"></div>
+    <script>
+      (function () {
+        function showBootMessage(title, detail) {
+          var root = document.getElementById('root');
+          if (!root || root.childElementCount > 0) return;
+          root.innerHTML =
+            '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#090B10;color:#F1EFEA;font-family:system-ui,-apple-system,sans-serif;">' +
+            '<div style="max-width:520px;width:100%;background:#10131B;border:1px solid #252B3B;border-radius:16px;padding:24px;">' +
+            '<div style="font-size:12px;font-weight:700;color:#D4AF37;text-transform:uppercase;letter-spacing:.08em;">Apoteose Manager</div>' +
+            '<h1 style="margin:8px 0 10px;font-size:20px;color:#F7F5F0;">' + title + '</h1>' +
+            '<p style="margin:0;font-size:13px;line-height:1.6;color:#C6CBD6;">' + detail + '</p>' +
+            '</div></div>';
+        }
+        window.addEventListener('error', function (ev) {
+          if (ev && ev.message) {
+            showBootMessage(
+              'Erro ao carregar o jogo no navegador',
+              'Detalhe técnico: ' + String(ev.message).replace(/</g, '&lt;')
+            );
+          }
+        });
+        window.addEventListener('unhandledrejection', function (ev) {
+          var msg = ev && ev.reason ? (ev.reason.message || String(ev.reason)) : 'Erro assíncrono';
+          showBootMessage(
+            'Erro ao inicializar o jogo',
+            'Detalhe técnico: ' + String(msg).replace(/</g, '&lt;')
+          );
+        });
+      })();
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+    <script>
+      (function () {
+        var devScript = document.querySelector('script[src="/src/main.tsx"]');
+        if (!devScript) return;
+        var host = location.hostname;
+        var isDevHost =
+          host === 'localhost' ||
+          host === '127.0.0.1' ||
+          host.endsWith('.run.app') ||
+          host.endsWith('.webcontainer.io');
+        if (isDevHost) return;
+
+        var path = location.pathname || '/';
+        var base = path.endsWith('/')
+          ? path
+          : /\.[^/]+$/.test(path)
+            ? path.replace(/\/[^/]*$/, '/')
+            : path + '/';
+        var targetDocs = base + 'docs/';
+
+        fetch(targetDocs + 'index.html', { method: 'HEAD' })
+          .then(function (res) {
+            if (res.ok) {
+              location.replace(targetDocs);
+            } else {
+              throw new Error('docs not found');
+            }
+          })
+          .catch(function () {
+            var root = document.getElementById('root');
+            if (!root || root.childElementCount > 0) return;
+            root.innerHTML =
+              '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#090B10;color:#F1EFEA;font-family:system-ui,-apple-system,sans-serif;">' +
+              '<div style="max-width:540px;width:100%;background:#10131B;border:1px solid #252B3B;border-radius:16px;padding:24px;">' +
+              '<div style="font-size:12px;font-weight:700;color:#D4AF37;text-transform:uppercase;letter-spacing:.08em;">Configuração do GitHub Pages</div>' +
+              '<h1 style="margin:8px 0 10px;font-size:20px;color:#F7F5F0;">Pasta compilada não encontrada neste endereço</h1>' +
+              '<p style="margin:0 0 12px;font-size:13px;line-height:1.6;color:#C6CBD6;">O GitHub Pages abriu o arquivo de código-fonte em vez da versão compilada do jogo. Para corrigir em 1 minuto:</p>' +
+              '<ol style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;color:#E6E3DC;">' +
+              '<li>Abra <strong>Settings → Pages</strong> no seu repositório do GitHub.</li>' +
+              '<li>Em <strong>Source</strong>, escolha <strong>GitHub Actions</strong> (recomendado) <em>ou</em> selecione <strong>Deploy from a branch → main → /docs</strong> (certificando-se de que a pasta <code>docs/</code> foi enviada ao repositório).</li>' +
+              '</ol></div></div>';
+          });
+      })();
+    </script>
+  </body>
+</html>

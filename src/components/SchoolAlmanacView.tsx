@@ -1,0 +1,814 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowUpDown,
+  Award,
+  BookOpen,
+  Crown,
+  History,
+  Palette,
+  Search,
+  Sparkles,
+  Trophy,
+} from 'lucide-react';
+import { GameState, School } from '../types/carnaval';
+import { type AlmanacParadeRow, buildSchoolAlmanac } from '../data/schoolAlmanac';
+import { formatTenths } from '../engine/scoring';
+import { SchoolCrest } from './SchoolCrest';
+
+interface SchoolAlmanacViewProps {
+  state: GameState;
+  school: School;
+  onBack: () => void;
+}
+
+type AlmanacTab = 'overview' | 'retrospect' | 'presidents' | 'carnavalescos';
+type RetrospectFilter = 'all' | 'titles' | 'podium' | 'moves' | 'simulated';
+
+export function SchoolAlmanacView({ state, school, onBack }: SchoolAlmanacViewProps) {
+  const [tab, setTab] = useState<AlmanacTab>('overview');
+  const [retroFilter, setRetroFilter] = useState<RetrospectFilter>('all');
+  const [decadeFilter, setDecadeFilter] = useState<string>('all');
+  const [retroQuery, setRetroQuery] = useState('');
+  const [sortAsc, setSortAsc] = useState(false);
+
+  const almanac = useMemo(() => buildSchoolAlmanac(school, state), [school, state]);
+  const div = state.divisions[school.divisionId];
+  const league = state.leagues[div.leagueId];
+
+  const decades = useMemo(() => {
+    const set = new Set<number>();
+    for (const r of almanac.retrospect) {
+      set.add(Math.floor(r.year / 10) * 10);
+    }
+    return Array.from(set).sort((a, b) => b - a);
+  }, [almanac.retrospect]);
+
+  const filteredRetrospect = useMemo(() => {
+    const q = retroQuery.trim().toLowerCase();
+    const list = almanac.retrospect.filter((r) => {
+      if (decadeFilter !== 'all') {
+        const d = Number(decadeFilter);
+        if (r.year < d || r.year > d + 9) return false;
+      }
+      if (retroFilter === 'titles' && r.rank !== 1) return false;
+      if (
+        retroFilter === 'podium' &&
+        !(r.rank !== null && (r.rank <= 5 || r.status === 'champion' || r.status === 'runner_up'))
+      ) {
+        return false;
+      }
+      if (
+        retroFilter === 'moves' &&
+        !(
+          r.status === 'promoted' ||
+          r.status === 'relegated' ||
+          (r.status === 'champion' && r.tier > 1)
+        )
+      ) {
+        return false;
+      }
+      if (retroFilter === 'simulated' && r.source !== 'simulated') return false;
+      if (q) {
+        return (
+          String(r.year).includes(q) ||
+          r.enredo.toLowerCase().includes(q) ||
+          r.divisionLabel.toLowerCase().includes(q) ||
+          (r.carnavalesco?.toLowerCase().includes(q) ?? false) ||
+          (r.note?.toLowerCase().includes(q) ?? false)
+        );
+      }
+      return true;
+    });
+    return sortAsc ? [...list].sort((a, b) => a.year - b.year) : list;
+  }, [almanac.retrospect, decadeFilter, retroFilter, retroQuery, sortAsc]);
+
+  const mainTitles = almanac.titles.filter((t) => t.isMainTier);
+  const accessTitles = almanac.titles.filter((t) => !t.isMainTier);
+
+  const renderStatusText = (row: AlmanacParadeRow) => {
+    if (row.note === 'Temporada em andamento') {
+      return <span className="text-[#D4AF37]">Em disputa</span>;
+    }
+    if (row.status === 'cancelled') {
+      return <span className="text-[#7B849B]">Cancelado</span>;
+    }
+    if (row.status === 'pioneer') {
+      return <span className="text-[#7B849B]">Pioneiro</span>;
+    }
+    if (row.status === 'champion') {
+      return (
+        <span className="font-semibold text-[#F2D675]">
+          {row.tier === 1 ? 'Campeã' : 'Campeã · Acesso'}
+        </span>
+      );
+    }
+    if (row.status === 'promoted') {
+      return <span className="font-semibold text-emerald-400">Promovida</span>;
+    }
+    if (row.status === 'relegated') {
+      return <span className="font-semibold text-red-400">Rebaixada</span>;
+    }
+    if (row.status === 'runner_up') {
+      return <span className="font-medium text-sky-300">Vice-campeã</span>;
+    }
+    if (row.status === 'top5') {
+      return <span className="text-[#C6CBD6]">Campeãs / Top 5</span>;
+    }
+    return <span className="text-[#7B849B]">Mantida</span>;
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Voltar + Cabeçalho do Almanaque */}
+      <div className="rounded-xl border border-[#252B3B] bg-[#11141C] overflow-hidden">
+        <div className="flex h-1.5 w-full">
+          <div className="flex-1" style={{ backgroundColor: school.colors.primary }} />
+          <div className="flex-1" style={{ backgroundColor: school.colors.secondary }} />
+          <div className="flex-1" style={{ backgroundColor: school.colors.tertiary }} />
+        </div>
+        <div className="p-5 sm:p-6">
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#98A0B3] transition-colors hover:text-[#F2D675] cursor-pointer"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Voltar ao Guia de Agremiações
+          </button>
+
+          <div className="mt-4 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex items-start gap-4">
+              <SchoolCrest school={school} size={72} />
+              <div className="min-w-0">
+                <div className="text-xs text-[#D4AF37]">
+                  Almanaque Histórico · {league.acronym} · {div.shortName} ·{' '}
+                  {school.city === 'RJ' ? 'Rio de Janeiro' : 'São Paulo'}
+                </div>
+                <h1 className="font-display mt-1 text-2xl font-semibold leading-tight text-[#F7F5F0] sm:text-3xl">
+                  {school.name}
+                </h1>
+                <p className="mt-1 text-xs text-[#98A0B3]">
+                  {almanac.motto} · {school.neighborhood} · Fundada em{' '}
+                  <span className="font-mono text-[#F1EFEA]">{school.foundedYear}</span> (
+                  {almanac.summary.totalYears} anos de história)
+                </p>
+                <p className="mt-1 text-xs text-[#7B849B]">
+                  Bateria: <span className="text-[#C6CBD6]">{almanac.bateriaName}</span> ·
+                  Fundação: <span className="text-[#C6CBD6]">{almanac.founders}</span>
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-4 border-t border-white/8 pt-4 font-mono tabular-nums sm:grid-cols-6 lg:border-t-0 lg:pt-0 lg:text-right">
+              <div>
+                <div className="font-sans text-[10px] text-[#98A0B3]">Tít. Especial</div>
+                <div className="mt-0.5 text-lg font-semibold text-[#F2D675]">
+                  {almanac.summary.mainTitles}
+                </div>
+              </div>
+              <div>
+                <div className="font-sans text-[10px] text-[#98A0B3]">Tít. Acesso</div>
+                <div className="mt-0.5 text-lg font-semibold text-emerald-400">
+                  {almanac.summary.accessTitles}
+                </div>
+              </div>
+              <div>
+                <div className="font-sans text-[10px] text-[#98A0B3]">Vices</div>
+                <div className="mt-0.5 text-lg font-semibold text-sky-300">
+                  {almanac.summary.runnerUps}
+                </div>
+              </div>
+              <div>
+                <div className="font-sans text-[10px] text-[#98A0B3]">Desfiles</div>
+                <div className="mt-0.5 text-lg font-semibold text-[#F1EFEA]">
+                  {almanac.summary.totalParades}
+                </div>
+              </div>
+              <div>
+                <div className="font-sans text-[10px] text-[#98A0B3]">Anos Elite</div>
+                <div className="mt-0.5 text-lg font-semibold text-[#F1EFEA]">
+                  {almanac.summary.eliteYears}
+                </div>
+              </div>
+              <div>
+                <div className="font-sans text-[10px] text-[#98A0B3]">Melhor</div>
+                <div className="mt-0.5 text-lg font-semibold text-[#D4AF37]">
+                  {almanac.summary.bestRank ? `${almanac.summary.bestRank}º` : '—'}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Sub-abas do Almanaque */}
+      <div className="flex items-center gap-1 overflow-x-auto border-b border-[#252B3B]">
+        {[
+          { id: 'overview' as const, label: 'Visão Geral e Títulos', icon: Trophy },
+          {
+            id: 'retrospect' as const,
+            label: `Retrospecto (${school.foundedYear}–${state.year})`,
+            icon: History,
+          },
+          {
+            id: 'presidents' as const,
+            label: `Presidentes (${almanac.presidents.length})`,
+            icon: Crown,
+          },
+          {
+            id: 'carnavalescos' as const,
+            label: `Carnavalescos e Baluartes (${almanac.carnavalescos.length})`,
+            icon: Palette,
+          },
+        ].map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`inline-flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                active
+                  ? 'border-[#D4AF37] text-[#F2D675]'
+                  : 'border-transparent text-[#98A0B3] hover:text-[#F1EFEA]'
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* ABA 1: VISÃO GERAL E TÍTULOS */}
+      {tab === 'overview' && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+          <div className="space-y-6 lg:col-span-2">
+            {/* Galeria de Títulos */}
+            <section className="rounded-xl border border-[#252B3B] bg-[#11141C] p-5 space-y-5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-base font-semibold text-[#F7F5F0]">
+                  <Trophy className="h-4 w-4 text-[#D4AF37]" />
+                  Galeria de Títulos Oficiais
+                </h2>
+                <span className="font-mono text-xs tabular-nums text-[#98A0B3]">
+                  {almanac.summary.mainTitles} principal · {almanac.summary.accessTitles} acesso
+                </span>
+              </div>
+
+              {almanac.titles.length === 0 ? (
+                <p className="rounded-lg bg-[#0B0E14] p-4 text-xs text-[#98A0B3]">
+                  A {school.shortName} ainda busca seu primeiro título oficial registrado.
+                  {almanac.summary.bestRank && (
+                    <>
+                      {' '}
+                      Melhor campanha:{' '}
+                      <strong className="text-[#F1EFEA]">{almanac.summary.bestRank}º lugar</strong>{' '}
+                      ({almanac.summary.bestRankYears.join(', ')}).
+                    </>
+                  )}
+                </p>
+              ) : (
+                <>
+                  {mainTitles.length > 0 && (
+                    <div className="space-y-2.5">
+                      <div className="text-xs font-semibold text-[#F2D675]">
+                        Grupo Especial / 1º Grupo ({almanac.summary.mainTitles})
+                      </div>
+                      <div className="flex flex-wrap gap-x-3 gap-y-1.5 rounded-lg bg-[#0B0E14] px-4 py-3 font-mono text-xs tabular-nums text-[#F7F5F0]">
+                        {mainTitles
+                          .slice()
+                          .sort((a, b) => a.year - b.year)
+                          .map((t) => (
+                            <span
+                              key={`main-${t.year}`}
+                              title={`${t.year} — ${t.enredo}${t.carnavalesco ? ` (${t.carnavalesco})` : ''}`}
+                              className={
+                                t.source === 'simulated'
+                                  ? 'font-bold text-emerald-400'
+                                  : 'font-semibold text-[#F2D675]'
+                              }
+                            >
+                              {t.year}
+                              {t.source === 'simulated' ? '*' : ''}
+                            </span>
+                          ))}
+                      </div>
+                      {school.id === 'rj_mangueira' && (
+                        <p className="text-[11px] text-[#7B849B]">
+                          Nota histórica: em 1984 a Mangueira venceu o desfile de segunda-feira e o
+                          Supercampeonato inaugural da Sapucaí (totalizando 20 títulos oficiais).
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {accessTitles.length > 0 && (
+                    <div className="space-y-2.5">
+                      <div className="text-xs font-semibold text-emerald-400">
+                        Grupos de Acesso ({almanac.summary.accessTitles})
+                      </div>
+                      <div className="divide-y divide-white/6 rounded-lg bg-[#0B0E14] px-4">
+                        {accessTitles.map((t) => (
+                          <div
+                            key={`acc-${t.year}`}
+                            className="flex flex-col gap-0.5 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-mono font-semibold tabular-nums text-emerald-400">
+                                {t.year}
+                              </span>
+                              <span className="mx-2 text-[#475066]">·</span>
+                              <span className="text-[#C6CBD6]">{t.divisionLabel}</span>
+                              <span className="mx-2 text-[#475066]">·</span>
+                              <span className="font-medium text-[#F1EFEA]">{t.enredo}</span>
+                            </div>
+                            {t.carnavalesco && (
+                              <span className="shrink-0 text-[11px] text-[#7B849B]">
+                                {t.carnavalesco}
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+
+            {/* Desfiles Inesquecíveis */}
+            <section className="rounded-xl border border-[#252B3B] bg-[#11141C] p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="flex items-center gap-2 text-base font-semibold text-[#F7F5F0]">
+                  <Sparkles className="h-4 w-4 text-[#D4AF37]" />
+                  Desfiles Marcantes
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setTab('retrospect')}
+                  className="text-xs font-medium text-[#D4AF37] hover:underline cursor-pointer"
+                >
+                  Ver todos os {almanac.retrospect.length} anos →
+                </button>
+              </div>
+              {almanac.landmarks.length === 0 ? (
+                <p className="rounded-lg bg-[#0B0E14] p-4 text-xs text-[#98A0B3]">
+                  Os principais marcos, títulos e vices aparecem em destaque aqui conforme a
+                  história da agremiação avança. Consulte a aba Retrospecto para a linha do tempo
+                  completa desde {school.foundedYear}.
+                </p>
+              ) : (
+                <div className="divide-y divide-white/6 rounded-lg bg-[#0B0E14] px-4">
+                  {almanac.landmarks.slice(0, 10).map((row) => (
+                    <div
+                      key={`lm-${row.year}`}
+                      className="flex flex-col gap-1 py-3 sm:flex-row sm:items-start sm:justify-between"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-x-2 text-xs">
+                          <span className="font-mono font-semibold tabular-nums text-[#F2D675]">
+                            {row.year}
+                          </span>
+                          <span className="text-[#475066]">·</span>
+                          <span className="text-[#98A0B3]">{row.divisionLabel}</span>
+                          {row.rank !== null && (
+                            <>
+                              <span className="text-[#475066]">·</span>
+                              <span
+                                className={
+                                  row.rank === 1
+                                    ? 'font-semibold text-[#F2D675]'
+                                    : row.rank === 2
+                                      ? 'font-medium text-sky-300'
+                                      : 'text-[#C6CBD6]'
+                                }
+                              >
+                                {row.rank}º lugar
+                              </span>
+                            </>
+                          )}
+                          {row.source === 'simulated' && (
+                            <span className="text-[11px] text-emerald-400">· Simulado</span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 text-sm font-semibold text-[#F7F5F0]">
+                          {row.enredo}
+                        </div>
+                        {(row.carnavalesco || row.note) && (
+                          <div className="mt-0.5 text-[11px] text-[#98A0B3]">
+                            {row.carnavalesco && <span>Carnavalesco: {row.carnavalesco}</span>}
+                            {row.carnavalesco && row.note && (
+                              <span className="mx-1.5 text-[#475066]">·</span>
+                            )}
+                            {row.note && <span>{row.note}</span>}
+                          </div>
+                        )}
+                      </div>
+                      {row.scoreTenths !== undefined && (
+                        <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-[#F2D675]">
+                          {formatTenths(row.scoreTenths)} pts
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* Coluna lateral: Números e Destaques */}
+          <div className="space-y-6">
+            <section className="rounded-xl border border-[#252B3B] bg-[#11141C] p-5 space-y-3 text-xs">
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-[#F7F5F0]">
+                <BookOpen className="h-4 w-4 text-[#D4AF37]" />
+                Raio-X Histórico
+              </h2>
+              <div className="divide-y divide-white/6 rounded-lg bg-[#0B0E14] px-3.5 py-1">
+                <div className="flex justify-between py-2">
+                  <span className="text-[#98A0B3]">Fundação</span>
+                  <span className="font-mono tabular-nums text-[#F1EFEA]">{school.foundedYear}</span>
+                </div>
+                <div className="flex justify-between py-2">
+                  <span className="text-[#98A0B3]">Bateria</span>
+                  <span className="text-right font-medium text-[#F1EFEA]">
+                    {almanac.bateriaName}
+                  </span>
+                </div>
+                <div className="flex justify-between py-2">
+                  <span className="text-[#98A0B3]">Top 5 na Elite</span>
+                  <span className="font-mono tabular-nums text-[#F1EFEA]">
+                    {almanac.summary.top5Count}×
+                  </span>
+                </div>
+                <div className="flex justify-between py-2">
+                  <span className="text-[#98A0B3]">Acessos conquistados</span>
+                  <span className="font-mono tabular-nums text-emerald-400">
+                    {almanac.summary.promotions}×
+                  </span>
+                </div>
+                <div className="flex justify-between py-2">
+                  <span className="text-[#98A0B3]">Rebaixamentos</span>
+                  <span className="font-mono tabular-nums text-red-400">
+                    {almanac.summary.relegations}×
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2 py-2">
+                  <span className="text-[#98A0B3]">Melhor posição</span>
+                  <span className="text-right font-mono tabular-nums text-[#F2D675]">
+                    {almanac.summary.bestRank
+                      ? `${almanac.summary.bestRank}º (${almanac.summary.bestRankYears.slice(0, 3).join(', ')}${almanac.summary.bestRankYears.length > 3 ? '...' : ''})`
+                      : '—'}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2 py-2">
+                  <span className="text-[#98A0B3]">Pior posição</span>
+                  <span className="font-mono tabular-nums text-[#C6CBD6]">
+                    {almanac.summary.worstRank
+                      ? `${almanac.summary.worstRank}º (${almanac.summary.worstRankYear})`
+                      : '—'}
+                  </span>
+                </div>
+              </div>
+              {!almanac.hasCuratedProfile && (
+                <p className="text-[11px] leading-relaxed text-[#7B849B]">
+                  Arquivo histórico reconstruído com base na fundação ({school.foundedYear}) e nos
+                  títulos oficiais cadastrados. Temporadas jogadas no simulador são gravadas com
+                  pontuação exata.
+                </p>
+              )}
+            </section>
+
+            {/* Ídolos e Baluartes (prévia) */}
+            <section className="rounded-xl border border-[#252B3B] bg-[#11141C] p-5 space-y-3 text-xs">
+              <div className="flex items-center justify-between">
+                <h2 className="flex items-center gap-2 text-sm font-semibold text-[#F7F5F0]">
+                  <Award className="h-4 w-4 text-[#D4AF37]" />
+                  Ídolos e Baluartes
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setTab('carnavalescos')}
+                  className="text-[11px] text-[#D4AF37] hover:underline cursor-pointer"
+                >
+                  Ver todos →
+                </button>
+              </div>
+              <div className="divide-y divide-white/6 rounded-lg bg-[#0B0E14] px-3.5 py-1">
+                {almanac.icons.slice(0, 5).map((ic, idx) => (
+                  <div key={`${ic.name}-${idx}`} className="py-2.5">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="font-semibold text-[#F1EFEA]">{ic.name}</span>
+                      <span className="shrink-0 font-mono text-[10px] tabular-nums text-[#7B849B]">
+                        {ic.era}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[#D4AF37]">{ic.role}</div>
+                    {ic.note && <div className="mt-0.5 text-[11px] text-[#98A0B3]">{ic.note}</div>}
+                  </div>
+                ))}
+              </div>
+            </section>
+          </div>
+        </div>
+      )}
+
+      {/* ABA 2: RETROSPECTO COMPLETO ANO A ANO */}
+      {tab === 'retrospect' && (
+        <div className="space-y-4">
+          <div className="flex flex-col gap-3 rounded-xl border border-[#252B3B] bg-[#11141C] p-4 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: `Todos (${almanac.retrospect.length})` },
+                  { id: 'titles', label: `Títulos (${almanac.titles.length})` },
+                  { id: 'podium', label: 'Vices e Top 5' },
+                  { id: 'moves', label: 'Acessos e Quedas' },
+                  { id: 'simulated', label: 'Simulados no Jogo' },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setRetroFilter(f.id)}
+                  className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                    retroFilter === f.id
+                      ? 'border-[#D4AF37] bg-[#D4AF37]/12 text-[#F2D675]'
+                      : 'border-[#252B3B] bg-[#0B0E14] text-[#98A0B3] hover:text-[#F1EFEA]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={decadeFilter}
+                onChange={(e) => setDecadeFilter(e.target.value)}
+                aria-label="Filtrar por década"
+                className="rounded-lg border border-[#252B3B] bg-[#0B0E14] px-2.5 py-1.5 text-xs text-[#F1EFEA] focus:border-[#D4AF37] focus:outline-none"
+              >
+                <option value="all">Todas as décadas</option>
+                {decades.map((d) => (
+                  <option key={d} value={String(d)}>
+                    Anos {d}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={() => setSortAsc((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#252B3B] bg-[#0B0E14] px-2.5 py-1.5 text-xs text-[#C6CBD6] hover:text-white cursor-pointer"
+              >
+                <ArrowUpDown className="h-3.5 w-3.5" />
+                {sortAsc ? 'Mais antigos' : 'Mais recentes'}
+              </button>
+
+              <div className="relative w-full sm:w-56">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#737B8F]" />
+                <input
+                  type="text"
+                  value={retroQuery}
+                  onChange={(e) => setRetroQuery(e.target.value)}
+                  placeholder="Ano, enredo, carnavalesco..."
+                  className="w-full rounded-lg border border-[#252B3B] bg-[#0B0E14] py-1.5 pl-8 pr-3 text-xs text-[#F1EFEA] placeholder:text-[#737B8F] focus:border-[#D4AF37] focus:outline-none"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="overflow-hidden rounded-xl border border-[#252B3B] bg-[#11141C]">
+            <div className="max-h-[620px] overflow-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 z-10 bg-[#151924] text-[#98A0B3]">
+                  <tr className="border-b border-[#252B3B]">
+                    <th className="px-4 py-3 font-medium">Ano</th>
+                    <th className="px-3 py-3 font-medium">Grupo / Divisão</th>
+                    <th className="px-3 py-3 text-center font-medium">Colocação</th>
+                    <th className="px-3 py-3 font-medium">Enredo</th>
+                    <th className="px-3 py-3 font-medium">Carnavalesco(a)</th>
+                    <th className="px-3 py-3 text-right font-medium">Nota</th>
+                    <th className="px-4 py-3 text-right font-medium">Situação</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/6">
+                  {filteredRetrospect.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-12 text-center text-[#98A0B3]">
+                        Nenhum Carnaval encontrado para os filtros selecionados.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredRetrospect.map((row) => (
+                      <tr
+                        key={`ret-${row.year}`}
+                        className={
+                          row.rank === 1
+                            ? 'bg-[#D4AF37]/[0.07]'
+                            : row.status === 'relegated'
+                              ? 'bg-red-500/[0.04]'
+                              : 'hover:bg-white/[0.02]'
+                        }
+                      >
+                        <td className="px-4 py-2.5 font-mono font-semibold tabular-nums text-[#F1EFEA] whitespace-nowrap">
+                          {row.year}
+                          {row.source === 'simulated' && (
+                            <span
+                              title="Temporada simulada no seu save"
+                              className="ml-1 text-[10px] font-sans text-emerald-400"
+                            >
+                              · Sim
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-[#C6CBD6] whitespace-nowrap">
+                          {row.divisionLabel}
+                        </td>
+                        <td className="px-3 py-2.5 text-center font-mono tabular-nums whitespace-nowrap">
+                          {row.rank !== null ? (
+                            <span
+                              className={
+                                row.rank === 1
+                                  ? 'font-bold text-[#F2D675]'
+                                  : row.rank === 2
+                                    ? 'font-semibold text-sky-300'
+                                    : row.status === 'relegated'
+                                      ? 'font-semibold text-red-400'
+                                      : 'text-[#F1EFEA]'
+                              }
+                            >
+                              {row.rank}º
+                              {row.totalSchools ? (
+                                <span className="text-[10px] text-[#667085]">
+                                  /{row.totalSchools}
+                                </span>
+                              ) : null}
+                            </span>
+                          ) : (
+                            <span className="text-[#667085]">—</span>
+                          )}
+                        </td>
+                        <td className="max-w-[300px] px-3 py-2.5">
+                          <div className="truncate font-medium text-[#F1EFEA]" title={row.enredo}>
+                            {row.enredo}
+                          </div>
+                          {row.note && row.note !== 'Temporada em andamento' && (
+                            <div className="truncate text-[10px] text-[#7B849B]" title={row.note}>
+                              {row.note}
+                            </div>
+                          )}
+                        </td>
+                        <td className="max-w-[180px] truncate px-3 py-2.5 text-[#98A0B3]">
+                          {row.carnavalesco ?? '—'}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap text-[#C6CBD6]">
+                          {row.scoreTenths !== undefined ? (
+                            <>
+                              {formatTenths(row.scoreTenths)}
+                              {row.penaltyTenths && row.penaltyTenths < 0 ? (
+                                <span className="ml-1 text-[10px] text-red-400">
+                                  ({formatTenths(row.penaltyTenths)})
+                                </span>
+                              ) : null}
+                            </>
+                          ) : (
+                            <span className="text-[#475066]">—</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                          {renderStatusText(row)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ABA 3: PRESIDENTES ANTIGOS */}
+      {tab === 'presidents' && (
+        <section className="overflow-hidden rounded-xl border border-[#252B3B] bg-[#11141C]">
+          <div className="border-b border-[#252B3B] bg-[#151924] px-5 py-3.5 flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[#F7F5F0]">
+              Galeria de Presidentes · {school.shortName} ({school.foundedYear}–{state.year})
+            </h2>
+            <span className="text-xs text-[#7B849B]">
+              {almanac.presidents.length} gestões catalogadas
+            </span>
+          </div>
+          <div className="divide-y divide-white/6">
+            {almanac.presidents.map((p, idx) => (
+              <div
+                key={`${p.name}-${p.startYear}-${idx}`}
+                className={`flex flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between ${
+                  p.isCurrent ? 'bg-[#D4AF37]/[0.06]' : ''
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-x-2">
+                    <span className="text-sm font-semibold text-[#F7F5F0]">{p.name}</span>
+                    {p.isCurrent && (
+                      <span className="text-xs font-semibold text-[#F2D675]">· Presidente Atual</span>
+                    )}
+                    {!p.isCurrent && p.source === 'simulated' && (
+                      <span className="text-xs text-emerald-400">· Gestão no jogo</span>
+                    )}
+                  </div>
+                  {p.note && <p className="mt-0.5 text-xs text-[#98A0B3]">{p.note}</p>}
+                </div>
+                <div className="flex items-center gap-4 shrink-0 font-mono text-xs tabular-nums">
+                  {p.titles && p.titles > 0 ? (
+                    <span className="inline-flex items-center gap-1 font-semibold text-[#F2D675]">
+                      <Trophy className="h-3.5 w-3.5" />
+                      {p.titles} {p.titles === 1 ? 'título' : 'títulos'}
+                    </span>
+                  ) : null}
+                  <span className="text-[#C6CBD6]">{p.period}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* ABA 4: CARNAVALESCOS ANTIGOS E BALUARTES */}
+      {tab === 'carnavalescos' && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+          <section className="overflow-hidden rounded-xl border border-[#252B3B] bg-[#11141C] lg:col-span-2">
+            <div className="border-b border-[#252B3B] bg-[#151924] px-5 py-3.5 flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-sm font-semibold text-[#F7F5F0]">
+                Carnavalescos Históricos e Atuais
+              </h2>
+              <span className="text-xs text-[#7B849B]">
+                {almanac.carnavalescos.length} registros
+              </span>
+            </div>
+            <div className="divide-y divide-white/6">
+              {almanac.carnavalescos.map((c, idx) => (
+                <div
+                  key={`${c.name}-${c.startYear}-${idx}`}
+                  className={`flex flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between ${
+                    c.isCurrent ? 'bg-[#D4AF37]/[0.06]' : ''
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2">
+                      <span className="text-sm font-semibold text-[#F7F5F0]">{c.name}</span>
+                      {c.isCurrent && (
+                        <span className="text-xs font-semibold text-[#F2D675]">· Atual</span>
+                      )}
+                    </div>
+                    {c.note && <p className="mt-0.5 text-xs text-[#98A0B3]">{c.note}</p>}
+                  </div>
+                  <div className="flex items-center gap-4 shrink-0 font-mono text-xs tabular-nums">
+                    {c.titles && c.titles > 0 ? (
+                      <span className="inline-flex items-center gap-1 font-semibold text-[#F2D675]">
+                        <Trophy className="h-3.5 w-3.5" />
+                        {c.titles} {c.titles === 1 ? 'título' : 'títulos'}
+                      </span>
+                    ) : null}
+                    <span className="text-[#C6CBD6]">{c.period}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="overflow-hidden rounded-xl border border-[#252B3B] bg-[#11141C] self-start">
+            <div className="border-b border-[#252B3B] bg-[#151924] px-5 py-3.5">
+              <h2 className="text-sm font-semibold text-[#F7F5F0]">
+                Ídolos, Intérpretes e Baluartes
+              </h2>
+            </div>
+            <div className="divide-y divide-white/6">
+              {almanac.icons.map((ic, idx) => (
+                <div key={`${ic.name}-${idx}`} className="px-5 py-3.5 text-xs">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="font-semibold text-[#F7F5F0]">{ic.name}</span>
+                    <span className="shrink-0 font-mono text-[10px] tabular-nums text-[#7B849B]">
+                      {ic.era}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 text-[11px] font-medium text-[#D4AF37]">{ic.role}</div>
+                  {ic.note && <p className="mt-1 text-[11px] text-[#98A0B3]">{ic.note}</p>}
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
