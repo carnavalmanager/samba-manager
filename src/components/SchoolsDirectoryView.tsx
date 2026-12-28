@@ -39,6 +39,11 @@ import {
 } from '../engine/council';
 import { getSchoolAlliances } from '../engine/governance';
 import { getSchoolPatron } from '../engine/patrons';
+import {
+  COUNCIL_STANCE_LABELS,
+  buildInitialSchoolBoard,
+} from '../engine/schoolBoard';
+import { SchoolBoardPanel } from './SchoolBoardPanel';
 import { SchoolQuadraPanel } from './SchoolQuadraPanel';
 import { buildSchoolAlmanac } from '../data/schoolAlmanac';
 import { getSchoolPayroll } from '../engine/market';
@@ -316,6 +321,7 @@ export function SchoolsDirectoryView({
   const activeLeague = state.leagues[activeDivision.leagueId];
 
   const [quadraModalSchoolId, setQuadraModalSchoolId] = useState<string | null>(null);
+  const [boardModalSchoolId, setBoardModalSchoolId] = useState<string | null>(null);
   const almanacSchool = almanacSchoolId ? state.schools[almanacSchoolId] : null;
   if (almanacSchool) {
     return (
@@ -822,48 +828,122 @@ export function SchoolsDirectoryView({
                     </div>
                   )}
 
-                  {/* Presidência e Finanças */}
-                  <div className="space-y-1.5 text-xs">
-                    <div className="flex items-center gap-1.5 font-semibold text-[#F1EFEA]">
-                      <Crown className="h-3.5 w-3.5 text-[#D4AF37]" />
-                      Presidência e Gestão
+                  {/* Presidência e Estrutura Administrativa Interna */}
+                  {(() => {
+                    const board =
+                      selectedSchool.internalBoard ??
+                      buildInitialSchoolBoard(selectedSchool, selectedDiv, state.year);
+                    const stanceMeta = COUNCIL_STANCE_LABELS[board.deliberativeCouncil.stance];
+                    return (
+                      <div className="space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 font-semibold text-[#F1EFEA]">
+                            <Crown className="h-3.5 w-3.5 text-[#D4AF37]" />
+                            Presidência e Diretoria Interna
+                          </div>
+                          <span className="font-mono text-[10px] text-[#F2D675]">
+                            Gov. {board.governanceHealth}/100
+                          </span>
+                        </div>
+                        <div className="rounded-lg bg-[#0B0E14] p-3 space-y-1.5">
+                          <div className="flex justify-between gap-2">
+                            <span className="text-[#98A0B3]">Presidente</span>
+                            <span className="font-medium text-[#F1EFEA] text-right">
+                              {getSchoolPresidentName(selectedSchool)}
+                            </span>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span className="text-[#98A0B3]">Vice-Presidência</span>
+                            <span className="text-[#E6E3DC] text-right truncate max-w-[170px]">
+                              {board.vicePresidency.name}
+                            </span>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span className="text-[#98A0B3]">Direção Executiva</span>
+                            <span className="text-emerald-300 text-right truncate max-w-[170px]">
+                              {board.executiveBoard.directorName}
+                            </span>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span className="text-[#98A0B3]">Conselho Interno</span>
+                            <span className={`text-right font-medium ${stanceMeta.colorClass}`}>
+                              {stanceMeta.label} ({board.deliberativeCouncil.governmentSupportPct}%)
+                            </span>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span className="text-[#98A0B3]">Secretaria Geral</span>
+                            <span className="text-sky-300 text-right truncate max-w-[170px]">
+                              {board.generalSecretary.secretaryName}
+                            </span>
+                          </div>
+                          <div className="flex justify-between gap-2 border-t border-white/6 pt-1.5">
+                            <span className="text-[#98A0B3]">Mandato</span>
+                            <span className="font-mono tabular-nums text-[#C6CBD6]">
+                              {selectedSchool.presidentTermStartYear ?? state.year}–
+                              {selectedSchool.presidentTermEndYear ?? state.year + 2}
+                            </span>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <span className="text-[#98A0B3]">Conselho ({selectedLeague.acronym})</span>
+                            <span className="text-[#C6CBD6]">
+                              {getTopConsideredCouncilSchool(state, selectedDiv.leagueId)?.id ===
+                              selectedSchool.id ? (
+                                <span className="font-semibold text-[#F2D675]">Decisor (#1)</span>
+                              ) : isSchoolInCouncil(state, selectedDiv.leagueId, selectedSchool.id) ? (
+                                <span className="text-emerald-400">Conselheiro</span>
+                              ) : (
+                                'Filiada'
+                              )}
+                            </span>
+                          </div>
+                          <div className="flex justify-between gap-2 border-t border-white/6 pt-1.5">
+                            <span className="text-[#98A0B3]">Receita / Folha</span>
+                            <span className="font-mono tabular-nums text-[#C6CBD6]">
+                              {formatCurrency(selectedSchool.annualRevenue)} /{' '}
+                              {formatCurrency(selectedPayroll)}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setBoardModalSchoolId(selectedSchool.id)}
+                            className="mt-1 inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[#252B3B] bg-[#151A26] px-3 py-1.5 text-[11px] font-medium text-[#E6E3DC] hover:border-[#D4AF37]/50 hover:text-[#F2D675] cursor-pointer"
+                          >
+                            Ver Diretoria, Conselho e Secretaria
+                            <ArrowRight className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Modal Completo da Diretoria Interna */}
+                  {boardModalSchoolId && state.schools[boardModalSchoolId] && (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 backdrop-blur-sm sm:p-4">
+                      <div className="max-h-[92dvh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-[#252B3B] bg-[#090B10] p-4 sm:p-5 shadow-2xl">
+                        <div className="mb-4 flex items-center justify-between gap-3 border-b border-[#252B3B] pb-3">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <SchoolCrest school={state.schools[boardModalSchoolId]} size={34} />
+                            <div className="min-w-0">
+                              <div className="truncate text-sm font-semibold text-[#F7F5F0]">
+                                {state.schools[boardModalSchoolId].name}
+                              </div>
+                              <div className="text-[11px] text-[#98A0B3]">
+                                Estrutura Administrativa: Vice-Presidência, Direção Executiva, Conselho e Secretaria
+                              </div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setBoardModalSchoolId(null)}
+                            className="shrink-0 min-h-[38px] rounded-lg border border-[#252B3B] bg-[#151A26] px-3 py-1.5 text-xs font-medium text-[#C6CBD6] hover:text-white cursor-pointer"
+                          >
+                            Fechar
+                          </button>
+                        </div>
+                        <SchoolBoardPanel state={state} schoolId={boardModalSchoolId} readOnly />
+                      </div>
                     </div>
-                    <div className="rounded-lg bg-[#0B0E14] p-3 space-y-1.5">
-                      <div className="flex justify-between gap-2">
-                        <span className="text-[#98A0B3]">Presidente</span>
-                        <span className="font-medium text-[#F1EFEA] text-right">
-                          {getSchoolPresidentName(selectedSchool)}
-                        </span>
-                      </div>
-                      <div className="flex justify-between gap-2">
-                        <span className="text-[#98A0B3]">Mandato</span>
-                        <span className="font-mono tabular-nums text-[#C6CBD6]">
-                          {selectedSchool.presidentTermStartYear ?? state.year}–
-                          {selectedSchool.presidentTermEndYear ?? state.year + 2}
-                        </span>
-                      </div>
-                      <div className="flex justify-between gap-2">
-                        <span className="text-[#98A0B3]">Conselho ({selectedLeague.acronym})</span>
-                        <span className="text-[#C6CBD6]">
-                          {getTopConsideredCouncilSchool(state, selectedDiv.leagueId)?.id ===
-                          selectedSchool.id ? (
-                            <span className="font-semibold text-[#F2D675]">Decisor (#1)</span>
-                          ) : isSchoolInCouncil(state, selectedDiv.leagueId, selectedSchool.id) ? (
-                            <span className="text-emerald-400">Conselheiro</span>
-                          ) : (
-                            'Filiada'
-                          )}
-                        </span>
-                      </div>
-                      <div className="flex justify-between gap-2 border-t border-white/6 pt-1.5">
-                        <span className="text-[#98A0B3]">Receita / Folha</span>
-                        <span className="font-mono tabular-nums text-[#C6CBD6]">
-                          {formatCurrency(selectedSchool.annualRevenue)} /{' '}
-                          {formatCurrency(selectedPayroll)}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
+                  )}
 
                   {/* Alianças Diplomáticas Formadas */}
                   {(() => {

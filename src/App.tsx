@@ -14,6 +14,7 @@ import {
   LogOut,
   Menu,
   Play,
+  PlayCircle,
   Save,
   Trophy,
   Users,
@@ -27,7 +28,9 @@ import {
   EnredoOption,
   GameState,
   LeagueId,
+  MspbAcademyMethodology,
   PressDissatisfactionTone,
+  Professional,
   STAFF_ROLE_LABELS,
   SambaCandidate,
   School,
@@ -47,6 +50,20 @@ import {
   getStaffMarketHeat,
   respondToStaffPoachOffer,
 } from './engine/market';
+import {
+  ensureMspbAcademiesState,
+  poachRivalMspbApprentice,
+  promoteMspbApprenticeToFirstCouple,
+  releaseMspbApprenticeToMarket,
+  runSchoolMspbIntensiveCamp,
+  setSchoolMspbMethodology,
+  upgradeSchoolMspbAcademy,
+} from './engine/mspbAcademy';
+import {
+  ensureCarnavalescoGenerationState,
+  hireEmergingCarnavalesco,
+  sponsorEmergingCarnavalesco,
+} from './engine/carnavalescoDossier';
 import { formatCurrency } from './engine/scoring';
 import {
   CARNAVAL_SCHEDULE,
@@ -64,6 +81,10 @@ import {
   finalizeSeasonToOffseason,
   startApuracaoPhase,
 } from './engine/season';
+import {
+  PlayerBoardActionType,
+  performPlayerSchoolBoardAction,
+} from './engine/schoolBoard';
 import {
   ensureCouncilsState,
   foundBreakawayLeague,
@@ -112,6 +133,8 @@ import {
 } from './engine/appeals';
 import {
   assignPlayerAsCarnavalesco,
+  canCarnavalescoLeaveSchool,
+  canSchoolRequestCarnavalescoRenewal,
   createPresidency,
   ensureCareerState,
   evaluateCareerAfterSeason,
@@ -167,6 +190,7 @@ import { SchoolsDirectoryView } from './components/SchoolsDirectoryView';
 import { type FoundSchoolInput } from './components/FoundSchoolModal';
 import { SchoolSelectScreen } from './components/SchoolSelectScreen';
 import { TrophyRoomView } from './components/TrophyRoomView';
+import { YoutubeSambaRankingView } from './components/YoutubeSambaRankingView';
 
 interface NavItemDef {
   id: ActiveTab;
@@ -186,6 +210,7 @@ const NAV_GROUPS: Array<{ title: string; items: NavItemDef[] }> = [
     title: 'Liga e Carnaval',
     items: [
       { id: 'council', label: 'Liga e Plenárias', icon: Landmark },
+      { id: 'youtube', label: 'YouTube Sambas', icon: PlayCircle },
       { id: 'apuracao', label: 'Apuração', icon: ListOrdered },
       { id: 'schools', label: 'Escolas e Ligas', icon: Building2 },
     ],
@@ -286,6 +311,32 @@ export default function App() {
       };
     }
 
+    // Incorpora novas escolas e divisões adicionadas em atualizações sem sobrescrever escolas já existentes no save
+    const newlyAddedSchoolIds = new Set<string>();
+    for (const [sId, baseSchool] of Object.entries(base.schools)) {
+      if (!mergedSchools[sId]) {
+        mergedSchools[sId] = structuredClone(baseSchool);
+        newlyAddedSchoolIds.add(sId);
+      }
+    }
+
+    const mergedProfessionals: Record<string, Professional> =
+      raw.professionals && typeof raw.professionals === 'object'
+        ? { ...raw.professionals }
+        : { ...base.professionals };
+    if (newlyAddedSchoolIds.size > 0) {
+      for (const [pId, basePro] of Object.entries(base.professionals)) {
+        if (!mergedProfessionals[pId] && basePro.schoolId && newlyAddedSchoolIds.has(basePro.schoolId)) {
+          mergedProfessionals[pId] = structuredClone(basePro);
+        }
+      }
+    }
+    for (const [pId, basePro] of Object.entries(base.professionals)) {
+      if (!mergedProfessionals[pId] && basePro.schoolId === null && pId.startsWith('real_fa_')) {
+        mergedProfessionals[pId] = structuredClone(basePro);
+      }
+    }
+
     const hydratedRaw: GameState = {
       ...base,
       ...raw,
@@ -306,10 +357,7 @@ export default function App() {
       leagues: { ...base.leagues, ...(raw.leagues ?? {}) },
       divisions: mergedDivisions,
       schools: mergedSchools,
-      professionals:
-        raw.professionals && typeof raw.professionals === 'object'
-          ? raw.professionals
-          : base.professionals,
+      professionals: mergedProfessionals,
       currentResults: raw.currentResults ?? {},
       history: Array.isArray(raw.history) ? raw.history : [],
       news: Array.isArray(raw.news) ? raw.news : [],
@@ -345,8 +393,12 @@ export default function App() {
       ).nextState
     );
 
+    const withAcademiesAndGen = ensureCarnavalescoGenerationState(
+      ensureMspbAcademiesState(normalizedBase)
+    );
+
     return {
-      ...normalizedBase,
+      ...withAcademiesAndGen,
       appeals: pruneLeagueAppeals(
         normalizedBase.appeals,
         normalizedBase.year,
@@ -465,8 +517,10 @@ export default function App() {
       const withSchools: GameState = { ...prev, schools: nextSchools };
 
       if (role === 'carnavalesco') {
-        return syncAllSchoolsAlegoriasByCarnavalesco(
-          assignPlayerAsCarnavalesco(withSchools, schoolId, trimmedName || undefined)
+        return ensureCarnavalescoHistoriesState(
+          syncAllSchoolsAlegoriasByCarnavalesco(
+            assignPlayerAsCarnavalesco(withSchools, schoolId, trimmedName || undefined)
+          )
         );
       }
 
@@ -658,9 +712,11 @@ export default function App() {
       };
 
       if (input.role === 'carnavalesco') {
-        return ensureDivisionFundsState(
-          ensureCouncilsState(
-            assignPlayerAsCarnavalesco(baseNext, schoolId, cleanPlayerName || undefined)
+        return ensureCarnavalescoHistoriesState(
+          ensureDivisionFundsState(
+            ensureCouncilsState(
+              assignPlayerAsCarnavalesco(baseNext, schoolId, cleanPlayerName || undefined)
+            )
           )
         );
       }
@@ -693,6 +749,8 @@ export default function App() {
       const prevBonus = s.preparation.patrocinioRecebido;
       const newBonus = scaleEnredoBonus(enredo, div.tier);
       const diff = newBonus - prevBonus;
+      const prevPrestigeDelta = s.preparation.enredo?.prestigeDelta ?? 0;
+      const prestigeDiff = enredo.prestigeDelta - prevPrestigeDelta;
       const updatedSambaCandidates =
         s.preparation.samba === null
           ? generateSambaCandidates(schoolId, prev.year, s.community, div.tier, 0, enredo)
@@ -740,7 +798,7 @@ export default function App() {
           [schoolId]: {
             ...s,
             budget: s.budget + diff,
-            prestige: Math.max(20, Math.min(99, s.prestige + enredo.prestigeDelta)),
+            prestige: Math.max(20, Math.min(99, s.prestige + prestigeDiff)),
             preparation: {
               ...s.preparation,
               enredo,
@@ -963,6 +1021,7 @@ export default function App() {
 
   const handleRunEnsaio = (schoolId: string, cost: number) => {
     setState((prev) => {
+      if (prev.phase !== 'preparation') return prev;
       const s = prev.schools[schoolId];
       if (!s || s.preparation.ensaiosCount >= 12) return prev;
       return {
@@ -995,6 +1054,27 @@ export default function App() {
     const targetSchool = state.schools[schoolId];
     const targetPro = state.professionals[proId];
     if (!targetSchool || !targetPro) return;
+    if (targetPro.role === 'carnavalesco') {
+      if (targetPro.schoolId && targetPro.schoolId !== schoolId) {
+        const leaveTargetCheck = canCarnavalescoLeaveSchool(state, targetPro);
+        if (!leaveTargetCheck.allowed) {
+          notify(leaveTargetCheck.reason ?? 'Este carnavalesco só pode sair da escola após o fim da apuração ou término do contrato.');
+          return;
+        }
+      }
+      const existingCarn = Object.values(state.professionals).find(
+        (p) => p.schoolId === schoolId && p.role === 'carnavalesco' && p.id !== targetPro.id
+      );
+      if (existingCarn) {
+        const leaveExistingCheck = canCarnavalescoLeaveSchool(state, existingCarn);
+        if (!leaveExistingCheck.allowed) {
+          notify(
+            `Não é possível substituir ${existingCarn.name} agora: ${leaveExistingCheck.reason ?? 'o carnavalesco só pode sair após o fim da apuração ou término do contrato.'}`
+          );
+          return;
+        }
+      }
+    }
     const marketHeat = getStaffMarketHeat(state);
     const preQuote = evaluateContractQuote(
       targetPro,
@@ -1045,6 +1125,7 @@ export default function App() {
         schoolId,
         salary: quote.demandedSalary,
         contractYears: years,
+        renewedInYear: prev.phase === 'offseason' ? prev.year : undefined,
         competingInterestCount: 0,
         lastDecisionSummary:
           offerBoostPct > 0
@@ -1127,6 +1208,13 @@ export default function App() {
     const pro = state.professionals[proId];
     const school = state.schools[schoolId];
     if (!pro || !school || pro.schoolId !== schoolId) return;
+    if (pro.role === 'carnavalesco') {
+      const leaveCheck = canCarnavalescoLeaveSchool(state, pro);
+      if (!leaveCheck.allowed) {
+        notify(leaveCheck.reason ?? 'O carnavalesco só pode sair da escola após o fim da apuração ou término do contrato.');
+        return;
+      }
+    }
     setState((prev) => ({
       ...prev,
       professionals: {
@@ -1166,6 +1254,13 @@ export default function App() {
     const pro = state.professionals[proId];
     const school = state.schools[schoolId];
     if (!pro || !school || pro.schoolId !== schoolId) return;
+    if (pro.role === 'carnavalesco') {
+      const renewCheck = canSchoolRequestCarnavalescoRenewal(state, pro);
+      if (!renewCheck.allowed) {
+        notify(renewCheck.reason ?? 'A escola só pode solicitar renovação de carnavalesco ao término do contrato.');
+        return;
+      }
+    }
 
     const quote = evaluateRenewalQuote(pro, school, state, years);
     const chance = acceptRaise ? quote.acceptChanceWithRaise : quote.acceptChanceWithoutRaise;
@@ -1186,6 +1281,13 @@ export default function App() {
     setState((prev) => {
       const prevPro = prev.professionals[proId];
       if (!prevPro) return prev;
+      const isOffseason = prev.phase === 'offseason';
+      const alreadyRenewedThisOffseason = isOffseason && prevPro.renewedInYear === prev.year;
+      const nextContractYears = isOffseason
+        ? alreadyRenewedThisOffseason
+          ? prevPro.contractYears + years
+          : Math.max(0, prevPro.contractYears - 1) + years
+        : prevPro.contractYears + years;
       return {
         ...prev,
         professionals: {
@@ -1193,7 +1295,8 @@ export default function App() {
           [proId]: {
             ...prevPro,
             salary: nextSalary,
-            contractYears: prevPro.contractYears + years,
+            contractYears: Math.max(1, nextContractYears),
+            renewedInYear: isOffseason ? prev.year : prevPro.renewedInYear,
             competingInterestCount: 0,
             lastDecisionSummary:
               nextSalary > prevPro.salary
@@ -1310,6 +1413,74 @@ export default function App() {
     notify(res.message);
   };
 
+  const handleUpgradeAcademy = () => {
+    if (!state.playerSchoolId) return;
+    const res = upgradeSchoolMspbAcademy(state, state.playerSchoolId);
+    if (res.ok) setState(res.state);
+    notify(res.message);
+  };
+
+  const handleChangeAcademyMethodology = (methodology: MspbAcademyMethodology) => {
+    if (!state.playerSchoolId) return;
+    const res = setSchoolMspbMethodology(state, state.playerSchoolId, methodology);
+    if (res.ok) setState(res.state);
+    notify(res.message);
+  };
+
+  const handleRunAcademyIntensiveCamp = () => {
+    if (!state.playerSchoolId) return;
+    const res = runSchoolMspbIntensiveCamp(state, state.playerSchoolId);
+    if (res.ok) setState(res.state);
+    notify(res.message);
+  };
+
+  const handlePromoteAcademyApprentice = (apprenticeId: string) => {
+    if (!state.playerSchoolId) return;
+    const res = promoteMspbApprenticeToFirstCouple(state, state.playerSchoolId, apprenticeId);
+    if (res.ok) setState(res.state);
+    notify(res.message);
+  };
+
+  const handleReleaseAcademyApprentice = (apprenticeId: string) => {
+    if (!state.playerSchoolId) return;
+    const res = releaseMspbApprenticeToMarket(state, state.playerSchoolId, apprenticeId);
+    if (res.ok) setState(res.state);
+    notify(res.message);
+  };
+
+  const handlePoachAcademyApprentice = (fromSchoolId: string, apprenticeId: string) => {
+    if (!state.playerSchoolId) return;
+    const res = poachRivalMspbApprentice(state, state.playerSchoolId, fromSchoolId, apprenticeId);
+    if (res.ok) setState(res.state);
+    notify(res.message);
+  };
+
+  const handleSponsorNewGenCarnavalesco = (prospectId: string) => {
+    if (!state.playerSchoolId) return;
+    const res = sponsorEmergingCarnavalesco(state, state.playerSchoolId, prospectId);
+    if (res.ok) setState(res.state);
+    notify(res.message);
+  };
+
+  const handleHireNewGenCarnavalesco = (prospectId: string) => {
+    if (!state.playerSchoolId) return;
+    const existingCarn = Object.values(state.professionals).find(
+      (p) => p.schoolId === state.playerSchoolId && p.role === 'carnavalesco'
+    );
+    if (existingCarn) {
+      const leaveCheck = canCarnavalescoLeaveSchool(state, existingCarn);
+      if (!leaveCheck.allowed) {
+        notify(
+          `Não é possível trocar ${existingCarn.name} agora: ${leaveCheck.reason ?? 'o carnavalesco só pode sair após o fim da apuração ou término do contrato.'}`
+        );
+        return;
+      }
+    }
+    const res = hireEmergingCarnavalesco(state, state.playerSchoolId, prospectId);
+    if (res.ok) setState(res.state);
+    notify(res.message);
+  };
+
   const handleLoadSaveSlot = async (slotId: string) => {
     try {
       const loaded = await loadGameState(slotId);
@@ -1356,9 +1527,25 @@ export default function App() {
   };
 
   const handleApplyEditedState = (edited: GameState) => {
-    const normalized = ensurePatronsState(
-      ensureSchoolsFinanceState(
-        ensureDivisionFundsState(ensureCareerState(ensureCouncilsState(edited)))
+    const normalized = ensureCarnavalescoGenerationState(
+      ensureMspbAcademiesState(
+        ensureCarnavalescoHistoriesState(
+          runMathematicalHomeostasis(
+            syncAllDivisionsCompensatoryRelegation(
+              syncAllSchoolsAlegoriasByCarnavalesco(
+                ensureEconomyState(
+                  ensurePatronsState(
+                    ensureSchoolsFinanceState(
+                      ensureDivisionFundsState(ensureCareerState(ensureCouncilsState(edited)))
+                    )
+                  )
+                )
+              ),
+              { emitNews: false }
+            ),
+            'hydrate'
+          ).nextState
+        )
       )
     );
     setState(normalized);
@@ -1369,6 +1556,19 @@ export default function App() {
     const res = upgradeSchoolInfrastructure(state, schoolId, kind);
     setState(res.nextState);
     notify(res.message);
+  };
+
+  const handleBoardAction = (
+    schoolId: string,
+    action: PlayerBoardActionType,
+    preferredProfile?: string
+  ) => {
+    const res = performPlayerSchoolBoardAction(state, schoolId, action, preferredProfile);
+    if (res.ok) {
+      setState(res.nextState);
+    }
+    notify(res.message);
+    return { ok: res.ok, message: res.message };
   };
 
   const handleRespondSponsorProposal = (proposalId: string, accept: boolean) => {
@@ -1465,7 +1665,9 @@ export default function App() {
   };
 
   const handleStartApuracao = () => {
+    if (state.phase !== 'preparation') return;
     setState((prev) => {
+      if (prev.phase !== 'preparation') return prev;
       const ready = getMonthIndex(prev) < 12 ? fastForwardToParadeMonth(prev) : prev;
       return startApuracaoPhase(ready);
     });
@@ -1488,6 +1690,7 @@ export default function App() {
   }, []);
 
   const handleFinalizeSeason = () => {
+    if (state.phase !== 'apuracao') return;
     let next = evaluateCareerAfterSeason(finalizeSeasonToOffseason(state));
     for (const divId of Object.keys(next.divisions) as DivisionId[]) {
       next = generateCpuAppealsForDivision(next, divId);
@@ -1605,6 +1808,7 @@ export default function App() {
   };
 
   const handleAdvanceSeason = () => {
+    if (state.phase !== 'offseason') return;
     const role = getEffectivePlayerRole(state);
     if (role === 'president' && state.presidency) {
       if (state.presidency.impeachmentPending) {
@@ -1640,7 +1844,10 @@ export default function App() {
     const hadAnyVirada = Object.values(state.divisions).some(
       (d) => d.regulation.viradaDeMesaActive
     );
-    setState((prev) => ensureCareerState(ensureCouncilsState(advanceToNextSeason(prev))));
+    setState((prev) => {
+      if (prev.phase !== 'offseason') return prev;
+      return ensureCareerState(ensureCouncilsState(advanceToNextSeason(prev)));
+    });
     setActiveTab('dashboard');
     notify(
       hadAnyVirada
@@ -1712,9 +1919,18 @@ export default function App() {
   ) => {
     const target = state.schools[targetSchoolId];
     if (!target) return;
+    if (state.carnavalescoCareer && state.playerSchoolId && state.playerSchoolId !== targetSchoolId) {
+      const leaveCheck = canCarnavalescoLeaveSchool(state, null, state.carnavalescoCareer);
+      if (!leaveCheck.allowed) {
+        notify(leaveCheck.reason ?? 'Você só pode deixar sua escola atual após o fim da apuração ou o término do contrato.');
+        return;
+      }
+    }
     setState((prev) =>
-      syncAllSchoolsAlegoriasByCarnavalesco(
-        assignPlayerAsCarnavalesco(prev, targetSchoolId, undefined, offer)
+      ensureCarnavalescoHistoriesState(
+        syncAllSchoolsAlegoriasByCarnavalesco(
+          assignPlayerAsCarnavalesco(prev, targetSchoolId, undefined, offer)
+        )
       )
     );
     notify(
@@ -2378,6 +2594,7 @@ export default function App() {
                 setLeagueSubTab('parade_order');
                 setActiveTab('council');
               }}
+              onGoToYoutubeRanking={() => setActiveTab('youtube')}
               onUpgradeInfra={handleUpgradeInfra}
               onRespondSponsorProposal={handleRespondSponsorProposal}
               onTakeLoan={handleTakeLoan}
@@ -2386,6 +2603,7 @@ export default function App() {
               onBreakPatronTies={handleBreakPatronTies}
               onUpdateBarracaoPlan={handleUpdateBarracaoPlan}
               onInspectCarnavalesco={(proId) => setInspectedCarnavalescoId(proId)}
+              onBoardAction={handleBoardAction}
             />
           )}
 
@@ -2406,6 +2624,14 @@ export default function App() {
               onRenew={handleRenew}
               onRespondStaffPoachOffer={handleRespondStaffPoachOffer}
               onInspectCarnavalesco={(proId) => setInspectedCarnavalescoId(proId)}
+              onUpgradeAcademy={handleUpgradeAcademy}
+              onChangeAcademyMethodology={handleChangeAcademyMethodology}
+              onRunAcademyIntensiveCamp={handleRunAcademyIntensiveCamp}
+              onPromoteAcademyApprentice={handlePromoteAcademyApprentice}
+              onReleaseAcademyApprentice={handleReleaseAcademyApprentice}
+              onPoachAcademyApprentice={handlePoachAcademyApprentice}
+              onSponsorNewGenCarnavalesco={handleSponsorNewGenCarnavalesco}
+              onHireNewGenCarnavalesco={handleHireNewGenCarnavalesco}
             />
           )}
 
@@ -2464,6 +2690,16 @@ export default function App() {
               onChangeDivision={(city, divisionId) =>
                 setState((prev) => ({ ...prev, selectedCity: city, selectedDivisionId: divisionId }))
               }
+            />
+          )}
+
+          {activeTab === 'youtube' && (
+            <YoutubeSambaRankingView
+              state={state}
+              onInspectSchool={(id) => {
+                setInspectedSchoolId(id);
+                setActiveTab('schools');
+              }}
             />
           )}
 

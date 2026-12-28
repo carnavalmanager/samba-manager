@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Crown,
@@ -25,8 +25,23 @@ import { FoundSchoolInput, FoundSchoolModal } from './FoundSchoolModal';
 import { PreGameEditorModal } from './PreGameEditorModal';
 import { SchoolCrest } from './SchoolCrest';
 
-const SAPUCAI_IMG = './src/assets/images/sapucai_night_hero_1796478482253.jpg';
-const ANHEMBI_IMG = './src/assets/images/anhembi_night_hero_1796478482395.jpg';
+const SAPUCAI_IMG = './assets/aistudio/47233931942_a5749f9361_o-1_75751a1e.png';
+const ANHEMBI_IMG = './assets/aistudio/Untitled_04e6b85e.webp';
+
+const MENU_BACKGROUNDS = [
+  {
+    id: 'RJ' as const,
+    src: SAPUCAI_IMG,
+    alt: 'Desfile na Marquês de Sapucaí à noite — Rio de Janeiro',
+    label: 'Marquês de Sapucaí · RJ',
+  },
+  {
+    id: 'SP' as const,
+    src: ANHEMBI_IMG,
+    alt: 'Desfile no Sambódromo do Anhembi à noite — São Paulo',
+    label: 'Sambódromo do Anhembi · SP',
+  },
+];
 
 interface SchoolSelectScreenProps {
   state: GameState;
@@ -79,11 +94,21 @@ export function SchoolSelectScreen({
   const [editingSlotName, setEditingSlotName] = useState('');
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [bgIndex, setBgIndex] = useState<number>(state.selectedCity === 'SP' ? 1 : 0);
   const divOrder = getDivisionOrderForCity(city);
+
+  // Alterna suavemente entre as fotos da Sapucaí e do Anhembi no fundo do menu principal
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setBgIndex((prev) => (prev + 1) % MENU_BACKGROUNDS.length);
+    }, 9500);
+    return () => window.clearInterval(timer);
+  }, [city]);
 
   const handleCityChange = (nextCity: CityId) => {
     setCity(nextCity);
     setDivisionId(nextCity === 'RJ' ? 'RJ_ESPECIAL' : 'SP_ESPECIAL');
+    setBgIndex(nextCity === 'SP' ? 1 : 0);
     setQuery('');
   };
 
@@ -106,12 +131,28 @@ export function SchoolSelectScreen({
   const activeDivision = state.divisions[divisionId];
   const activeLeague = state.leagues[activeDivision.leagueId];
   const totalSchoolsCount = Object.keys(state.schools).length;
-  const heroImage = city === 'RJ' ? SAPUCAI_IMG : ANHEMBI_IMG;
 
   return (
-    <div className="min-h-screen bg-[#090B10] text-[#F1EFEA]">
+    <div className="relative min-h-screen bg-[#090B10] text-[#F1EFEA]">
+      {/* Fundo cinematográfico em tela cheia alternando Sapucaí (RJ) e Anhembi (SP) */}
+      <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
+        {MENU_BACKGROUNDS.map((bg, idx) => (
+          <img
+            key={bg.id}
+            src={bg.src}
+            alt={bg.alt}
+            className={`absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-1000 ease-in-out ${
+              bgIndex === idx ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
+        ))}
+        <div className="absolute inset-0 bg-gradient-to-b from-[#090B10]/55 via-[#090B10]/74 to-[#090B10]/90" />
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,transparent_15%,rgba(9,11,16,0.55)_100%)]" />
+      </div>
+
+      <div className="relative z-10">
       {/* Barra Superior limpa de 3 zonas */}
-      <header className="sticky top-0 z-30 border-b border-[#222836] bg-[#090B10]/95 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#090B10]/75 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:gap-8 sm:px-6">
           <span className="font-display text-base font-semibold tracking-tight text-[#F7F5F0] whitespace-nowrap shrink-0 sm:text-lg">
             Apoteose Manager
@@ -180,25 +221,15 @@ export function SchoolSelectScreen({
         )}
       </header>
 
-      {/* Hero Editorial Compacto com foto do Sambódromo */}
-      <section className="relative overflow-hidden border-b border-[#222836]">
-        <div className="absolute inset-0 bg-[#0B0E14]">
-          <img
-            src={heroImage}
-            alt={city === 'RJ' ? 'Marquês de Sapucaí à noite' : 'Sambódromo do Anhembi à noite'}
-            referrerPolicy="no-referrer"
-            className="h-full w-full object-cover object-center opacity-40 transition-opacity duration-500"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#090B10] via-[#090B10]/75 to-[#090B10]/45" />
-        </div>
-
+      {/* Hero Editorial Compacto sobre o fundo do Sambódromo */}
+      <section className="relative overflow-hidden border-b border-white/10 bg-gradient-to-b from-[#090B10]/15 via-[#090B10]/30 to-[#090B10]/65">
         <div className="relative mx-auto max-w-6xl px-4 py-7 sm:px-6 sm:py-10 lg:py-12">
           <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
             <div className="max-w-2xl">
-              <div className="text-[11px] font-medium text-[#D4AF37] sm:text-xs">
+              <div className="text-[11px] font-medium text-[#D4AF37] drop-shadow sm:text-xs">
                 LIESA · LIGA-RJ · SUPERLIGA · LIGA-SP · UESP
               </div>
-              <h1 className="font-display mt-2 text-2xl font-semibold tracking-tight text-[#F7F5F0] sm:text-3xl lg:text-4xl">
+              <h1 className="font-display mt-2 text-2xl font-semibold tracking-tight text-[#F7F5F0] drop-shadow-sm sm:text-3xl lg:text-4xl">
                 Escolha sua agremiação e comande o desfile
               </h1>
               <p className="mt-2.5 text-sm leading-relaxed text-[#C6CBD6]">
@@ -259,7 +290,12 @@ export function SchoolSelectScreen({
             <div>
               <div className="text-xs text-[#98A0B3]">Divisões</div>
               <div className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-[#F7F5F0]">
-                12 (5 RJ · 7 SP)
+                {(() => {
+                  const divs = Object.values(state.divisions);
+                  const rjCount = divs.filter((d) => d.city === 'RJ').length;
+                  const spCount = divs.filter((d) => d.city === 'SP').length;
+                  return `${divs.length} (${rjCount} RJ · ${spCount} SP)`;
+                })()}
               </div>
             </div>
             <div>
@@ -276,7 +312,7 @@ export function SchoolSelectScreen({
       <main className="mx-auto max-w-6xl space-y-5 px-4 py-5 pb-safe sm:space-y-6 sm:px-6 sm:py-7">
         {/* Partidas Salvas */}
         {saveSlots.length > 0 && onLoadSaveSlot && (
-          <section className="rounded-xl border border-[#222836] bg-[#10131B] p-4">
+          <section className="rounded-xl border border-white/10 bg-[#10131B]/82 backdrop-blur-md p-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-[#F2D675]">
                 <FolderOpen className="h-4 w-4" />
@@ -391,7 +427,7 @@ export function SchoolSelectScreen({
         )}
 
         {/* Painel Unificado de Configuração e Filtros */}
-        <section className="rounded-xl border border-[#222836] bg-[#10131B]">
+        <section className="rounded-xl border border-white/10 bg-[#10131B]/82 backdrop-blur-md">
           {/* Linha 1: Cargo + Nome */}
           <div className="flex flex-col gap-4 p-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center min-w-0">
@@ -536,7 +572,7 @@ export function SchoolSelectScreen({
 
         {/* Grade de Agremiações */}
         {schoolsInView.length === 0 ? (
-          <div className="rounded-xl border border-[#222836] bg-[#10131B] p-12 text-center text-sm text-[#98A0B3]">
+          <div className="rounded-xl border border-white/10 bg-[#10131B]/82 backdrop-blur-md p-12 text-center text-sm text-[#98A0B3]">
             Nenhuma agremiação encontrada para &ldquo;{query}&rdquo;.
           </div>
         ) : (
@@ -558,10 +594,10 @@ export function SchoolSelectScreen({
                       selectedRole === 'carnavalesco' ? carnavalescoName : presidentName
                     )
                   }
-                  className={`group relative flex flex-col justify-between overflow-hidden rounded-xl border text-left transition-colors cursor-pointer ${
+                  className={`group relative flex flex-col justify-between overflow-hidden rounded-xl border text-left backdrop-blur-md transition-colors cursor-pointer ${
                     cd?.blocked
-                      ? 'border-red-500/35 bg-[#10131B]/70 opacity-75 hover:border-red-500/60'
-                      : 'border-[#222836] bg-[#10131B] hover:border-[#D4AF37]/60 hover:bg-[#141824]'
+                      ? 'border-red-500/35 bg-[#10131B]/72 opacity-75 hover:border-red-500/60'
+                      : 'border-white/10 bg-[#10131B]/80 hover:border-[#D4AF37]/65 hover:bg-[#141824]/88'
                   }`}
                 >
                   {/* Faixa fina oficial no topo */}
@@ -651,6 +687,7 @@ export function SchoolSelectScreen({
           onClose={() => setShowEditorModal(false)}
         />
       )}
+      </div>
     </div>
   );
 }

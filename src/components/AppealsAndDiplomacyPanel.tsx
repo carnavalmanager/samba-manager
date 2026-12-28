@@ -227,7 +227,7 @@ export function LeagueAppealsPanel({
     [state.appeals, division.id]
   );
 
-  const isBottomTier = division.tier === (division.city === 'RJ' ? 5 : 7);
+  const isBottomTier = division.tier === (division.city === 'RJ' ? 5 : 8);
   const canUseType = (type: AppealType): { ok: boolean; hint?: string } => {
     if (!playerResult) return { ok: false, hint: 'Sem resultado' };
     if (type === 'anular_penalidade' && playerResult.totalPenaltyTenths >= 0) {

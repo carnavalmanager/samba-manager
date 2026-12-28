@@ -755,12 +755,15 @@ export function computeCompensatoryRelegationSpec(
     };
   }
 
-  const baseRel = Math.max(
+  const rawBaseRel = Math.max(
     1,
     reg.baseRelegationCount ??
       reg.previousRelegationCount ??
       (reg.relegationCount > 0 ? reg.relegationCount : INITIAL_DIVISIONS[division.id].regulation.relegationCount)
   );
+  // Regra oficial: em divisões com 12 ou menos participantes, o descenso regular é SEMPRE 1;
+  // 2 ou mais rebaixamentos regulares só ocorrem em divisões com 13 ou mais escolas!
+  const baseRel = currentSchoolCount <= 12 ? 1 : rawBaseRel;
 
   // Expansão aprovada na temporada: rebaixamento cancelado automaticamente
   if (reg.expansionRelegationCancelled) {
@@ -786,6 +789,21 @@ export function computeCompensatoryRelegationSpec(
     const cutoff = Math.max(3, currentSchoolCount - safeRel + 1);
     return {
       baseRel,
+      excess: 0,
+      effectiveRel: safeRel,
+      added: 0,
+      cutoffRank: cutoff,
+      preservedPenultimateRank: Math.max(2, cutoff - 1),
+    };
+  }
+
+  // Em divisões com 12 ou menos participantes, o descenso regular é SEMPRE 1;
+  // 2 ou mais rebaixamentos só ocorrem se a divisão tiver 13+ participantes OU em redução explícita votada pelo grupo
+  if (currentSchoolCount <= 12 && reg.compensatoryReason !== 'group_reduction') {
+    const safeRel = Math.min(Math.max(1, currentSchoolCount - 2), 1);
+    const cutoff = Math.max(3, currentSchoolCount - safeRel + 1);
+    return {
+      baseRel: 1,
       excess: 0,
       effectiveRel: safeRel,
       added: 0,
@@ -930,12 +948,35 @@ export function syncAllDivisionsCompensatoryRelegation(
   for (const divId of Object.keys(state.divisions) as DivisionId[]) {
     const div = state.divisions[divId];
     const currentCount = Object.values(state.schools).filter((s) => s.divisionId === divId).length;
-    const lowerDivId = getLowerDivisionId(div);
+    const isTop = div.tier === 1;
+    // Regra oficial: em divisões com 12 ou menos participantes, o acesso regular é SEMPRE 1 (ou 0 na elite)
+    const enforcedPromotion =
+      isTop
+        ? 0
+        : currentCount <= 12
+          ? 1
+          : Math.max(1, div.regulation.promotionCount);
+    const normalizedDiv: Division =
+      enforcedPromotion !== div.regulation.promotionCount
+        ? {
+            ...div,
+            regulation: {
+              ...div.regulation,
+              promotionCount: enforcedPromotion,
+            },
+          }
+        : div;
+    const lowerDivId = getLowerDivisionId(normalizedDiv);
+    const lowerCount = lowerDivId
+      ? Object.values(state.schools).filter((s) => s.divisionId === lowerDivId).length
+      : 0;
     const incomingPromotions = lowerDivId
-      ? state.divisions[lowerDivId]?.regulation.promotionCount
+      ? lowerCount <= 12
+        ? 1
+        : state.divisions[lowerDivId]?.regulation.promotionCount
       : undefined;
     const synced = syncCompensatoryRelegationForDivision(
-      div,
+      normalizedDiv,
       currentCount,
       year,
       incomingPromotions
@@ -943,6 +984,7 @@ export function syncAllDivisionsCompensatoryRelegation(
     const prevReg = div.regulation;
     const nextReg = synced.division.regulation;
     if (
+      prevReg.promotionCount !== nextReg.promotionCount ||
       prevReg.relegationCount !== nextReg.relegationCount ||
       prevReg.baseRelegationCount !== nextReg.baseRelegationCount ||
       prevReg.compensatoryRelegationAdded !== nextReg.compensatoryRelegationAdded ||
@@ -1024,12 +1066,11 @@ export function applyGroupSizeDecisionToDivisions(
   let effectNote = '';
 
   if (newTarget > currentCount && lowerDiv && lowerDivId) {
-    // EXPANSÃO: cancela rebaixamento automaticamente e sobe a quantidade exata do grupo inferior
+    // EXPANSÃO: cancela rebaixamento automaticamente e sobe do grupo inferior respeitando o limite
+    // (grupos inferiores com ≤ 12 escolas promovem apenas 1 por temporada; grupos com 13+ podem preencher até as novas vagas)
     const vacancies = newTarget - currentCount;
-    const exactPromotions = Math.max(
-      1,
-      Math.min(vacancies, Math.max(1, lowerSchoolsCount - 2))
-    );
+    const lowerMaxPromo = lowerSchoolsCount <= 12 ? 1 : Math.max(1, lowerSchoolsCount - 2);
+    const exactPromotions = Math.max(1, Math.min(vacancies, lowerMaxPromo));
 
     const updatedUpperDiv: Division = {
       ...div,
@@ -1119,6 +1160,7 @@ export function applyGroupSizeDecisionToDivisions(
         targetSchoolCount: newTarget,
         baseRelegationCount: baseRel,
         expansionRelegationCancelled: false,
+        compensatoryReason: 'group_reduction',
         lastSizeReviewYear: state.year,
       },
     };
@@ -1131,6 +1173,7 @@ export function applyGroupSizeDecisionToDivisions(
         ...draftUpper.regulation,
         relegationCount: effectiveRel,
         compensatoryRelegationAdded: draftUpper.regulation.viradaDeMesaActive ? 0 : spec.added,
+        compensatoryReason: draftUpper.regulation.viradaDeMesaActive ? undefined : 'group_reduction',
         relegationCutoffRank: spec.cutoffRank,
         preservedPenultimateRank: spec.preservedPenultimateRank,
       },

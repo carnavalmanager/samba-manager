@@ -25,7 +25,8 @@ export type DivisionId =
   | 'SP_BAIRROS_ESP'
   | 'SP_BAIRROS_1'
   | 'SP_BAIRROS_2'
-  | 'SP_BAIRROS_3';
+  | 'SP_BAIRROS_3'
+  | 'SP_AVALIACAO';
 
 /**
  * Pontuação armazenada em décimos inteiros para evitar erros de ponto flutuante.
@@ -516,8 +517,141 @@ export interface Professional {
   lastDismissalType?: 'poor_performance' | 'contextual' | null;
   /** Histórico completo de carnavais (notas de Enredo/Alegorias/Fantasias, resultados nas escolas e títulos) — válido para jogador e IA */
   careerSeasons?: CarnavalescoSeasonRecord[];
+  /** Perfil biográfico escrito (origem, formação, estilo artístico, mentores e geração) para carnavalescos */
+  writtenProfile?: CarnavalescoWrittenProfile;
+  /** ID da escola cuja academia comunitária revelou este Casal MS/PB */
+  originAcademySchoolId?: string;
+  /** Nota cultural de origem na academia comunitária (ex: "Revelado na Academia da Estação Primeira de Mangueira (2028)") */
+  academyOriginNote?: string;
+  /** Variação percentual de valor de mercado após a última apuração (ex: +28 após título, -10 após descenso) */
+  lastSeasonPriceDeltaPct?: number;
+  /** Resumo legível do motivo da valorização/ajuste salarial pós-apuração */
+  lastPriceDeltaReason?: string;
+  /** Ano da última apuração já aplicada no reajuste de valorização salarial (evita duplicidade) */
+  lastAppreciationYear?: number;
   bio: string;
   attributes: StaffAttributes;
+}
+
+export interface CarnavalescoWrittenProfile {
+  originPlace: string; // Ex: "Escola de Belas Artes (EBA-UFRJ) e Barracões da Cidade do Samba"
+  originStory: string; // Narrativa escrita detalhada de onde surgiu e sua trajetória inicial
+  artisticStyle: string; // Ex: "Barroco Afrodiaspórico & Narrativa Popular"
+  aestheticSignature: string; // Assinatura visual e marcas registradas nos desfiles
+  mentors: string[]; // Mestres ou escolas formativas que o moldaram
+  generationLabel: string; // Ex: "Geração Ouro Contemporânea", "Nova Safra 2027+", "Mestres Consagrados"
+  notableEraSummary: string; // Síntese escrita de sua marca nos carnavais passados
+}
+
+export type MspbAcademyMethodology =
+  | 'tradicao_cortejo' // Foco em sincronia clássica, bailado tradicional e respeito ao pavilhão
+  | 'vigor_atletico' // Foco em resistência física, velocidade de giro e fôlego na pista
+  | 'teatro_expressao' // Foco em leitura dramatúrgica, cortejo cênico e carisma com jurados
+  | 'escola_integral'; // Equilíbrio completo entre técnica, garra comunitária e lapidação de potencial
+
+export type MspbApprenticeRank = 'casal_mirim' | 'terceiro_casal' | 'segundo_casal';
+
+export interface MspbApprenticeCouple {
+  id: string;
+  schoolId: string;
+  city: CityId;
+  mestreSalaName: string;
+  portaBandeiraName: string;
+  displayName: string; // Ex: "Cauã Martins & Dandara Silva"
+  age: number; // 16..24 (média do casal)
+  rank: MspbApprenticeRank;
+  overall: number; // 54..96
+  potential: number; // 66..99
+  readiness: number; // 0..100 (prontidão para assumir o 1º Pavilhão)
+  sincronia: number; // 50..99
+  bailado: number; // 50..99
+  cortejo: number; // 50..99
+  resistencia: number; // 50..99
+  communityBond: number; // 50..100 (identificação com a quadra e comunidade)
+  trait: string; // Ex: "Giro de Veludo", "Raiz da Quadra", "Cortejo Magnético", "Prodígio do Pavilhão"
+  originNote: string; // Breve nota cultural de origem na comunidade
+  joinedYear: number;
+  seasonsInAcademy: number;
+  developmentLog: string[]; // Histórico recente de evolução na academia
+}
+
+export interface MspbAcademyGraduate {
+  id: string;
+  professionalId: string;
+  displayName: string;
+  originSchoolId: string;
+  originSchoolName: string;
+  graduatedYear: number;
+  graduationOverall: number;
+  destination: 'promoted_first_couple' | 'poached_by_rival' | 'graduated_free_agent';
+  destinationSchoolId?: string;
+  destinationSchoolName?: string;
+  transferFee?: number; // Taxa de formação / vitrine paga à escola formadora
+}
+
+export interface MspbAcademyState {
+  schoolId: string;
+  academyName: string; // Ex: "Academia Comunitária do Pavilhão — Mangueira"
+  level: number; // 1..5 (estrutura comunitária, professores, sala de espelhos, preparo físico)
+  reputation: number; // 35..99 (prestígio formador no circuito RJ/SP)
+  methodology: MspbAcademyMethodology;
+  coordinatorName: string; // Ex-MS/PB ou baluarte coordenador do projeto social
+  annualUpkeep: number; // Custo anual de manutenção da academia
+  apprentices: MspbApprenticeCouple[]; // Até 3 casais em formação (2º Casal, 3º Casal, Casal Mirim)
+  graduates: MspbAcademyGraduate[]; // Galeria histórica de talentos revelados pela casa
+  intensiveCampDoneYear?: number; // Ano em que o ciclo intensivo / intercâmbio foi realizado
+  lastSeasonSummary?: string; // Resumo narrativo da safra mais recente
+  talentsRevealedCount: number; // Total acumulado de talentos revelados (histórico + jogo)
+}
+
+export type CarnavalescoFormationStage =
+  | 'assistente_barracao' // Assistente / pesquisador em barracão
+  | 'projetista_criacao' // Projetista de alegorias/figurinos e enredista
+  | 'estreante_acesso' // Estreante pronto para Bairros/Acesso
+  | 'revelacao_safra'; // Joia pronta para disputar grandes projetos
+
+export type CarnavalescoOriginHub =
+  | 'eba_ufrj'
+  | 'barracao_especial'
+  | 'parintins_norte'
+  | 'intendente_suburbio'
+  | 'uesp_bairros_sp'
+  | 'cenografia_teatro_sp'
+  | 'pesquisa_afro_cultural';
+
+export interface EmergingCarnavalescoProspect {
+  id: string;
+  name: string;
+  age: number; // 21..32
+  city: CityId;
+  stage: CarnavalescoFormationStage;
+  originHub: CarnavalescoOriginHub;
+  originPlace: string;
+  originStory: string; // História escrita detalhada de formação e surgimento
+  artisticStyle: string;
+  aestheticSignature: string;
+  mentors: string[];
+  formationNotes: string[]; // Crônicas anuais de evolução no dossiê
+  overall: number; // 62..88
+  potential: number; // 76..98
+  creativity: number;
+  enredoSkill: number;
+  visualSkill: number;
+  specialty: EnredoCategory;
+  cohortYear: number; // Safra de entrada no dossiê (ex: 2027)
+  mentorSchoolId: string | null; // Escola que apadrinha/integra como assistente
+  mentorSchoolName?: string;
+  readiness: number; // 0..100 (prontidão para assinar como titular)
+  graduatedProfessionalId?: string;
+  graduatedYear?: number;
+  graduatedSchoolName?: string;
+}
+
+export interface CarnavalescoGenerationState {
+  prospects: EmergingCarnavalescoProspect[]; // Jovens talentos ativos em formação
+  graduated: EmergingCarnavalescoProspect[]; // Talentos da nova geração já promovidos ao mercado oficial
+  lastRolloverYear: number;
+  cohortSummary: string;
 }
 
 export interface CarnavalescoQuesitoGrade {
@@ -564,6 +698,10 @@ export interface EnredoOption {
   title: string;
   synopsis: string;
   category: EnredoCategory;
+  /** Subgênero temático específico (ex.: Mitologia & Orixás, Cordel & Sertão, Crônica Urbana) */
+  subType?: string;
+  /** Identificador canônico do eixo temático para rotatividade inteligente entre escolas e temporadas */
+  subjectKey?: string;
   potencialEnredo: number; // 65..99
   potencialVisual: number; // 65..99
   potencialComunidade: number; // 65..99
@@ -705,6 +843,91 @@ export interface School {
     rank: number;
     bonusStrength: number;
   }>;
+  /** Plano de mobilização financeira e esportiva pós-rebaixamento para retorno ao grupo superior */
+  relegationComebackPlan?: SchoolRelegationComebackPlan | null;
+  /** Estrutura administrativa interna da agremiação: Vice-Presidência, Direção Executiva, Conselho e Secretaria */
+  internalBoard?: SchoolInternalBoard;
+}
+
+export type VicePresidentProfile =
+  | 'articulador_liga'
+  | 'guardiao_tradicao'
+  | 'captador_recursos'
+  | 'opositor_ambicioso';
+
+export type ExecutiveDirectorProfile =
+  | 'gestor_profissional'
+  | 'estrategista_mercado'
+  | 'engenheiro_barracao'
+  | 'administrador_popular';
+
+export type CouncilStance = 'aliado' | 'vigilante' | 'dividido' | 'oposicao';
+
+export type GeneralSecretaryProfile =
+  | 'juridico_regulamentar'
+  | 'protocolo_impecavel'
+  | 'relacoes_institucionais'
+  | 'gestao_social';
+
+export interface SchoolVicePresidency {
+  name: string;
+  profile: VicePresidentProfile;
+  competence: number; // 45..98
+  loyalty: number; // 20..100
+  politicalWeight: number; // 40..98
+  termStartYear: number;
+  lastActionNote?: string;
+}
+
+export interface SchoolExecutiveBoard {
+  directorName: string;
+  profile: ExecutiveDirectorProfile;
+  managementSkill: number; // 45..98
+  financialControl: number; // 45..98
+  barracaoLogistics: number; // 45..98
+  termStartYear: number;
+  lastActionNote?: string;
+}
+
+export interface SchoolDeliberativeCouncil {
+  chairName: string;
+  seatsCount: number; // 21..60 conselheiros
+  governmentSupportPct: number; // 18..96 (% de apoio à gestão atual)
+  fiscalRigor: number; // 45..98
+  stance: CouncilStance;
+  lastResolution: string;
+}
+
+export interface SchoolGeneralSecretary {
+  secretaryName: string;
+  profile: GeneralSecretaryProfile;
+  complianceRating: number; // 45..98
+  bureaucracySpeed: number; // 45..98
+  documentationIntegrity: number; // 45..98
+  termStartYear: number;
+  lastActionNote?: string;
+}
+
+export interface SchoolInternalBoard {
+  vicePresidency: SchoolVicePresidency;
+  executiveBoard: SchoolExecutiveBoard;
+  deliberativeCouncil: SchoolDeliberativeCouncil;
+  generalSecretary: SchoolGeneralSecretary;
+  governanceHealth: number; // 0..100
+  lastReorgYear?: number;
+  actionsUsedYear?: number;
+  actionsUsedOrganIds?: Array<'vice' | 'executive' | 'council' | 'secretary'>;
+  chronicle: string[]; // Histórico recente de decisões/movimentações da diretoria
+}
+
+export interface SchoolRelegationComebackPlan {
+  year: number;
+  fromDivisionName: string;
+  toDivisionName: string;
+  relevanceScore: number;
+  intensity: 'total' | 'competitivo' | 'estabilizacao';
+  warChestInjected: number;
+  summary: string;
 }
 
 export interface SchoolPromotionAdaptation {
@@ -781,6 +1004,10 @@ export interface SchoolJudgingWeightSummary {
   flagWeightScore?: number;
   /** Rigor extra ("caneta pesada") aplicado a escola recém-promovida conforme peso da bandeira (0..-2.35) */
   promotedScrutinyPenalty?: number;
+  /** Índice oficial de relevância e grandeza da escola (0..100) reconhecido pelos jurados */
+  relevanceScore?: number;
+  /** Boa vontade permanente das cabines para escolas grandes e de alta relevância (0..+2.4) */
+  relevanceGoodwillBonus?: number;
   /** Principais fatores destacados nas cabines (em português) */
   highlights: string[];
   /** Resumo curto da leitura das cabines sobre o peso da agremiação */
@@ -830,6 +1057,27 @@ export interface DivisionAward {
   validSum: IntTenths;
 }
 
+export interface SeasonParadeChronicleSnapshot {
+  enredoCategory?: EnredoCategory;
+  enredoSynopsis?: string;
+  sambaComposers?: string;
+  sambaExcerpt?: string;
+  alegoriasProgress?: number;
+  fantasiasProgress?: number;
+  alegoriasPlanned?: number;
+  ensaiosCount?: number;
+  investimentoBarracao?: number;
+  patrocinioRecebido?: number;
+  paradeNight?: number;
+  paradeSlot?: number;
+  segments?: Partial<Record<StaffRole, string>>;
+  gabaritoQuesitos?: QuesitoId[];
+  weakestQuesito?: { quesitoId: QuesitoId; lostTenths: number } | null;
+  incidents?: string[];
+  tiebreakerDetail?: string;
+  awardsWon?: QuesitoId[];
+}
+
 export interface SeasonDivisionHistory {
   year: number;
   divisionId: DivisionId;
@@ -855,6 +1103,7 @@ export interface SeasonDivisionHistory {
     status: SchoolParadeResult['status'];
     carnavalescoName?: string;
     enredoTitle?: string;
+    paradeDetails?: SeasonParadeChronicleSnapshot;
   }>;
   awards: DivisionAward[];
   awardLabel: string;
@@ -1632,10 +1881,64 @@ export type ActiveTab =
   | 'schools'
   | 'market'
   | 'council'
+  | 'youtube'
   | 'apuracao'
   | 'regulation'
   | 'trophies'
   | 'database';
+
+export type YoutubeSambaTrendTag =
+  | 'viral_nacional'
+  | 'hit_arquibancada'
+  | 'favorito_critica'
+  | 'crescimento_organico'
+  | 'zebra_digital'
+  | 'discreto';
+
+export interface YoutubeSambaRankEntry {
+  rank: number;
+  schoolId: string;
+  schoolName: string;
+  schoolShortName: string;
+  divisionId: DivisionId;
+  divisionShortName: string;
+  city: CityId;
+  enredoTitle: string;
+  enredoCategory: EnredoCategory;
+  composers: string;
+  interpreteName: string;
+  interpreteOverall: number;
+  mestreBateriaName: string;
+  views: number;
+  likes: number;
+  comments: number;
+  replayRatePct: number; // 40..98%
+  hypeScore: number; // 20..100
+  trendTag: YoutubeSambaTrendTag;
+  analystVerdict: string;
+  paradeSambaBoost: number; // -0.55 .. +1.35 impacto real na avenida em Fevereiro
+  streamingRevenueBonus: number; // receita extra de streaming/engajamento em R$
+  previousYearRank?: number | null;
+}
+
+export interface DivisionYoutubeSambaRanking {
+  year: number;
+  divisionId: DivisionId;
+  city: CityId;
+  publishedMonth: number; // 11 = Janeiro
+  totalDivisionViews: number;
+  leaderSchoolId: string;
+  viralThemeOfYear: EnredoCategory;
+  headline: string;
+  entries: YoutubeSambaRankEntry[];
+}
+
+export interface SeasonYoutubeSambaSnapshot {
+  year: number;
+  viralThemeOfYear: EnredoCategory;
+  rankingsByDivision: Partial<Record<DivisionId, DivisionYoutubeSambaRanking>>;
+  nationalTop10: YoutubeSambaRankEntry[];
+}
 
 export interface MathHomeostasisDivisionMetrics {
   divisionId: DivisionId;
@@ -1710,8 +2013,20 @@ export interface GameState {
   coupHistory?: LeagueCoupRecord[];
   diplomacyActed?: Record<string, number>; // chave `${schoolA}:${schoolB}` -> ano da última ação
   enredoPoolSeed?: number;
-  /** Registro compacto de títulos de enredos já utilizados em temporadas anteriores (elimina repetições ano a ano sem inflar saves) */
+  /** Registro permanente de títulos de enredos já utilizados em temporadas anteriores (impede repetição de temas antigos ou de rivais) */
   retiredEnredoTitles?: string[];
+  /** Janela rotativa dos eixos temáticos centrais usados nas temporadas recentes para garantir alta diversidade anual */
+  retiredSubjectKeys?: string[];
+  /** Academias comunitárias de formação de casais de Mestre-Sala e Porta-Bandeira (todas as escolas: jogador + IA) */
+  mspbAcademies?: Record<string, MspbAcademyState>;
+  /** Dossiê ativo da formação das novas gerações de carnavalescos (RJ & SP) */
+  carnavalescoGeneration?: CarnavalescoGenerationState;
+  /** Ranking oficial de Janeiro dos sambas-enredo mais ouvidos no YouTube (todas as divisões) */
+  youtubeSambaRankings?: Partial<Record<DivisionId, DivisionYoutubeSambaRanking>>;
+  /** Top 10 geral RJ+SP da temporada atual no YouTube (Janeiro) */
+  youtubeNationalTop10?: YoutubeSambaRankEntry[];
+  /** Histórico anual dos rankings de Janeiro no YouTube (últimas 12 temporadas) */
+  youtubeSambaHistory?: SeasonYoutubeSambaSnapshot[];
   lastSavedAt: string;
 }
 

@@ -1534,10 +1534,11 @@ export function recordAllCarnavalescosSeasonHistory(state: GameState): GameState
     ]
       .sort((a, b) => b.year - a.year)
       .slice(0, 60);
+    const cvTitles = nextCv.filter((c) => c.status === 'champion').length;
 
     nextCareer = {
       ...nextCareer,
-      titles: totalTitles,
+      titles: Math.max(nextCareer.titles, totalTitles, cvTitles),
       lastSeasonQuesitoAvg: playerSeasonRecord.quesitosAvgTenths,
       curriculum: nextCv,
     };
@@ -1616,15 +1617,17 @@ export function syncCarnavalescosHistoryForDivision(
       (c) => c.year === updatedPlayerRecord!.year && c.schoolId === updatedPlayerRecord!.schoolId
     );
     const cvEntry = seasonRecordToCVEntry(updatedPlayerRecord, existingMatch?.communityDelta);
+    const nextCv = [
+      cvEntry,
+      ...prevCv.filter((c) => !(c.year === cvEntry.year && c.schoolId === cvEntry.schoolId)),
+    ]
+      .sort((a, b) => b.year - a.year)
+      .slice(0, 60);
+    const cvTitles = nextCv.filter((c) => c.status === 'champion').length;
     nextCareer = {
       ...nextCareer,
-      titles: totalTitles,
-      curriculum: [
-        cvEntry,
-        ...prevCv.filter((c) => !(c.year === cvEntry.year && c.schoolId === cvEntry.schoolId)),
-      ]
-        .sort((a, b) => b.year - a.year)
-        .slice(0, 60),
+      titles: Math.max(nextCareer.titles, totalTitles, cvTitles),
+      curriculum: nextCv,
     };
   }
 
@@ -1790,10 +1793,42 @@ export function ensureCarnavalescoHistoriesState(state: GameState): GameState {
     }
   }
 
+  // 4. Sincronização reversa: garante que qualquer temporada gravada em `pro_player_carnavalesco.careerSeasons`
+  //    (inclusive de escolas anteriores) também conste em `carnavalescoCareer.curriculum` e `titles`.
+  let nextCareer = state.carnavalescoCareer;
+  if (
+    state.playerRole === 'carnavalesco' &&
+    nextCareer &&
+    nextPros[playerProId] &&
+    (nextPros[playerProId].careerSeasons?.length ?? 0) > 0
+  ) {
+    const proSeasons = nextPros[playerProId].careerSeasons!;
+    const prevCv = nextCareer.curriculum ?? [];
+    const missingFromCv = proSeasons.filter(
+      (rec) => !prevCv.some((c) => c.year === rec.year && c.schoolId === rec.schoolId)
+    );
+    const seasonTitles = proSeasons.filter((s) => s.status === 'champion').length;
+    if (missingFromCv.length > 0 || seasonTitles > nextCareer.titles) {
+      const mergedCv = [
+        ...prevCv,
+        ...missingFromCv.map((rec) => seasonRecordToCVEntry(rec)),
+      ]
+        .sort((a, b) => b.year - a.year)
+        .slice(0, 60);
+      nextCareer = {
+        ...nextCareer,
+        titles: Math.max(nextCareer.titles, seasonTitles, mergedCv.filter((c) => c.status === 'champion').length),
+        curriculum: mergedCv,
+      };
+      changed = true;
+    }
+  }
+
   if (!changed) return state;
   return {
     ...state,
     professionals: nextPros,
+    carnavalescoCareer: nextCareer,
   };
 }
 

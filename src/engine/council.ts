@@ -1671,12 +1671,15 @@ export function evaluateCaixinhaAccessRelegationBounds(
   const healthyTarget = Math.max(1, fund?.healthyTarget ?? div.baseBudget * 1.6);
   const fundRatio = balance / healthyTarget;
   const isTopTier = div.tier === 1;
-  const isBottomTier = div.tier === (div.city === 'RJ' ? 5 : 7);
+  const isBottomTier = div.tier === (div.city === 'RJ' ? 5 : 8);
   const groupCount = Math.max(
     4,
     Object.values(state.schools).filter((s) => s.divisionId === divisionId).length
   );
-  const safetyCap = Math.max(1, Math.min(4, Math.floor(groupCount / 3)));
+  // Regra oficial: acesso/descenso de 2+ escolas só existe em divisões com 13 ou mais participantes;
+  // em divisões com 12 ou menos escolas, sobe e cai sempre apenas 1!
+  const allowsMultiSlot = groupCount >= REGULATION_ACCESS_REL_MIN_SCHOOLS;
+  const safetyCap = allowsMultiSlot ? Math.max(1, Math.min(4, Math.floor(groupCount / 3))) : 1;
 
   let status: CaixinhaAccessRelegationBounds['status'];
   let statusLabel: string;
@@ -1686,18 +1689,24 @@ export function evaluateCaixinhaAccessRelegationBounds(
   if (fundRatio >= 1.15) {
     status = 'superavit';
     statusLabel = 'Superavitária';
-    maxSlots = Math.min(4, safetyCap);
-    recommendation = `Caixinha forte (${Math.round(fundRatio * 100)}% da meta) sustenta até ${maxSlots} vagas de acesso/descenso com alta rotatividade competitiva.`;
+    maxSlots = allowsMultiSlot ? Math.min(4, safetyCap) : 1;
+    recommendation = allowsMultiSlot
+      ? `Caixinha forte (${Math.round(fundRatio * 100)}% da meta) sustenta até ${maxSlots} vagas de acesso/descenso com alta rotatividade competitiva.`
+      : `Caixinha forte (${Math.round(fundRatio * 100)}% da meta), mas como o grupo tem ${groupCount} escolas (≤ 12), acesso e descenso ficam fixos em 1 vaga.`;
   } else if (fundRatio >= 0.78) {
     status = 'equilibrada';
     statusLabel = 'Equilibrada';
-    maxSlots = Math.min(3, safetyCap);
-    recommendation = `Caixinha equilibrada (${Math.round(fundRatio * 100)}% da meta) comporta de 1 a ${maxSlots} vagas de acesso/descenso sem pressionar o rateio.`;
+    maxSlots = allowsMultiSlot ? Math.min(3, safetyCap) : 1;
+    recommendation = allowsMultiSlot
+      ? `Caixinha equilibrada (${Math.round(fundRatio * 100)}% da meta) comporta de 1 a ${maxSlots} vagas de acesso/descenso sem pressionar o rateio.`
+      : `Caixinha equilibrada (${Math.round(fundRatio * 100)}% da meta); com ${groupCount} escolas (≤ 12), sobe e cai apenas 1 agremiação.`;
   } else if (fundRatio >= 0.42) {
     status = 'apertada';
     statusLabel = 'Apertada';
-    maxSlots = Math.min(2, safetyCap);
-    recommendation = `Caixinha apertada (${Math.round(fundRatio * 100)}% da meta) limita o regulamento a no máximo ${maxSlots} vagas para conter riscos financeiros.`;
+    maxSlots = allowsMultiSlot ? Math.min(2, safetyCap) : 1;
+    recommendation = allowsMultiSlot
+      ? `Caixinha apertada (${Math.round(fundRatio * 100)}% da meta) limita o regulamento a no máximo ${maxSlots} vagas para conter riscos financeiros.`
+      : `Caixinha apertada (${Math.round(fundRatio * 100)}% da meta); acesso e descenso fixos em 1 vaga (≤ 12 escolas).`;
   } else {
     status = 'critica';
     statusLabel = 'Crítica';
@@ -1719,13 +1728,13 @@ export function evaluateCaixinhaAccessRelegationBounds(
   };
 }
 
-/** Quantidade mínima de escolas no grupo para liberar alterações de Acesso e Descenso e ajuste livre de vagas */
-export const REGULATION_ACCESS_REL_MIN_SCHOOLS = 14;
+/** Quantidade mínima de escolas no grupo para liberar Acesso e Descenso de 2 ou mais escolas (≤ 12 = sempre 1 sobe / 1 cai) */
+export const REGULATION_ACCESS_REL_MIN_SCHOOLS = 13;
 
-/** Limites oficiais do artigo de quantidade de participantes no grupo (mín. 8, máx. 18, regime livre a partir de 14) */
+/** Limites oficiais de tamanho das divisões: todas as divisões têm liberdade para propor de 8 até 18 escolas (ou reduzir de 18 até 8) */
 export const GROUP_SIZE_MIN_SCHOOLS = 8;
 export const GROUP_SIZE_MAX_SCHOOLS = 18;
-export const GROUP_SIZE_FREE_THRESHOLD = 14;
+export const GROUP_SIZE_FREE_THRESHOLD = 8;
 
 export type GroupSizeAdjustmentMode = 'gradual' | 'free';
 
@@ -1746,11 +1755,10 @@ export interface DivisionRegulationEligibility {
 
 /**
  * Define quais regras de Acesso, Descenso e Quantidade de Participantes podem ser propostas em plenária:
- * - Participantes do grupo (mínimo 8, máximo 18 escolas):
- *   - Grupos com menos de 14 escolas (< 14): aumento ou redução gradual (±1 por plenária).
- *   - Grupos com 14 ou mais escolas (>= 14 até o limite de 18): aumento ou redução livre (qualquer meta de 8 a 18).
- * - Acesso e Descenso: liberados a partir de 14 escolas (conforme saldo da Caixinha).
- * - Todas as alterações são estritamente independentes e não interferem nos demais grupos.
+ * - Acesso e Descenso de 2+ escolas: permitidos APENAS em divisões com 13 ou mais participantes;
+ *   em divisões com 12 escolas ou menos, sobe e cai sempre apenas 1 agremiação.
+ * - Tamanho da divisão (8 a 18 escolas): TODAS as divisões têm liberdade total para propor
+ *   aumentar de 8 até 18 escolas ou reduzir de 18 até 8 escolas em plenária.
  */
 export function getDivisionRegulationEligibility(
   state: GameState,
@@ -1763,28 +1771,17 @@ export function getDivisionRegulationEligibility(
   const targetSchoolCount =
     div?.regulation.targetSchoolCount ?? Math.max(GROUP_SIZE_MIN_SCHOOLS, currentSchoolCount);
   const canEditAccessRelegation = currentSchoolCount >= REGULATION_ACCESS_REL_MIN_SCHOOLS;
-  const groupSizeMode: GroupSizeAdjustmentMode =
-    currentSchoolCount >= GROUP_SIZE_FREE_THRESHOLD ? 'free' : 'gradual';
+  const groupSizeMode: GroupSizeAdjustmentMode = 'free';
   const canEditGroupSize = true;
-  const canEditGroupSizeGradually = groupSizeMode === 'gradual';
-  const canEditGroupSizeFreely = groupSizeMode === 'free';
+  const canEditGroupSizeGradually = false;
+  const canEditGroupSizeFreely = true;
 
   const minTargetSchools = GROUP_SIZE_MIN_SCHOOLS;
   const maxTargetSchools = GROUP_SIZE_MAX_SCHOOLS;
 
   const opts = new Set<number>([targetSchoolCount]);
-  if (canEditGroupSizeFreely) {
-    for (let n = minTargetSchools; n <= maxTargetSchools; n++) {
-      opts.add(n);
-    }
-  } else {
-    // Modo gradual (< 14 escolas): ±1 a partir da meta atual, sem reduzir abaixo do mínimo (8) nem ultrapassar o máximo (18)
-    if (targetSchoolCount - 1 >= minTargetSchools) {
-      opts.add(targetSchoolCount - 1);
-    }
-    if (targetSchoolCount + 1 <= maxTargetSchools) {
-      opts.add(targetSchoolCount + 1);
-    }
+  for (let n = minTargetSchools; n <= maxTargetSchools; n++) {
+    opts.add(n);
   }
   const allowedSizeOptions = Array.from(opts).sort((a, b) => a - b);
 
@@ -2010,51 +2007,39 @@ export function holdRegulationPlenary(
     return { nextState: state, voteRecord: null };
   }
 
-  // Artigo de Participantes (8 a 18 escolas) + Regra das 14 escolas:
-  // - < 14 escolas no grupo: aumento ou redução gradual (±1, entre 8 e 18); Acesso e Descenso travados.
-  // - >= 14 escolas no grupo: aumento ou redução livre (qualquer meta de 8 a 18); Acesso e Descenso liberados conforme Caixinha.
+  // Artigo de Participantes (8 a 18 escolas, livre) + Regra das 13 escolas:
+  // - Tamanho do grupo: qualquer escola pode propor livremente entre 8 e 18 participantes.
+  // - Acesso e Descenso: 2 ou mais escolas APENAS em grupos com 13+ participantes; com ≤ 12 escolas sobe e cai sempre 1!
   const caixinhaBounds = evaluateCaixinhaAccessRelegationBounds(state, divisionId);
   const eligibility = getDivisionRegulationEligibility(state, divisionId);
-  const isBottomTierDiv = div.tier === (div.city === 'RJ' ? 5 : 7);
+  const isBottomTierDiv = div.tier === (div.city === 'RJ' ? 5 : 8);
 
   const rawProposedTarget = Number.isFinite(proposed.targetSchoolCount)
     ? Math.round(proposed.targetSchoolCount)
     : div.regulation.targetSchoolCount;
 
-  const clampedTargetSchools = eligibility.canEditGroupSizeFreely
-    ? Math.max(
-        eligibility.minTargetSchools,
-        Math.min(eligibility.maxTargetSchools, rawProposedTarget)
-      )
-    : (() => {
-        const stepDelta = Math.max(
-          -1,
-          Math.min(1, rawProposedTarget - div.regulation.targetSchoolCount)
+  const clampedTargetSchools =
+    rawProposedTarget === div.regulation.targetSchoolCount
+      ? div.regulation.targetSchoolCount
+      : Math.max(
+          eligibility.minTargetSchools,
+          Math.min(eligibility.maxTargetSchools, rawProposedTarget)
         );
-        const candidate = div.regulation.targetSchoolCount + stepDelta;
-        if (stepDelta < 0 && candidate < eligibility.minTargetSchools) {
-          return div.regulation.targetSchoolCount;
-        }
-        if (stepDelta > 0 && candidate > eligibility.maxTargetSchools) {
-          return div.regulation.targetSchoolCount;
-        }
-        return candidate;
-      })();
 
-  const clampedPromotion = !eligibility.canEditAccessRelegation
-    ? div.regulation.promotionCount
-    : div.tier === 1
-      ? 0
+  const clampedPromotion = div.tier === 1
+    ? 0
+    : !eligibility.canEditAccessRelegation
+      ? 1
       : state.directorMode
-        ? Math.max(0, Math.min(4, proposed.promotionCount))
+        ? Math.max(1, Math.min(4, proposed.promotionCount))
         : Math.max(caixinhaBounds.minPromotion, Math.min(caixinhaBounds.maxPromotion, proposed.promotionCount));
 
-  const clampedRelegation = !eligibility.canEditAccessRelegation
-    ? div.regulation.relegationCount
-    : isBottomTierDiv
-      ? 0
-      : div.regulation.viradaDeMesaActive
-        ? div.regulation.relegationCount
+  const clampedRelegation = isBottomTierDiv
+    ? 0
+    : div.regulation.viradaDeMesaActive
+      ? div.regulation.relegationCount
+      : !eligibility.canEditAccessRelegation
+        ? 1
         : state.directorMode
           ? Math.max(1, Math.min(4, proposed.relegationCount))
           : Math.max(caixinhaBounds.minRelegation, Math.min(caixinhaBounds.maxRelegation, proposed.relegationCount));
@@ -2681,7 +2666,7 @@ export function generateAiRegulationProposalForDivision(
 
   const reg = div.regulation;
   const isTop = div.tier === 1;
-  const isBottom = div.tier === (div.city === 'RJ' ? 5 : 7);
+  const isBottom = div.tier === (div.city === 'RJ' ? 5 : 8);
   const bounds = evaluateCaixinhaAccessRelegationBounds(state, divisionId);
   const eligibility = getDivisionRegulationEligibility(state, divisionId);
   const baseRel = reg.baseRelegationCount ?? reg.relegationCount;
@@ -2698,92 +2683,82 @@ export function generateAiRegulationProposalForDivision(
   const sizeIdeas: CandidateIdea[] = [];
   const technicalIdeas: CandidateIdea[] = [];
 
-  if (eligibility.canEditGroupSizeGradually) {
-    // GRUPOS MENORES (< 14 escolas): acesso e descenso bloqueados — IA propõe aumento ou redução gradual (±1, entre 8 e 18)
-    if (reg.targetSchoolCount + 1 <= eligibility.maxTargetSchools && bounds.status !== 'critica') {
-      const expandProposer =
-        aiSchools
-          .filter((s) => s.lastRank >= Math.ceil(groupCount * 0.45) || s.lastSeasonMovement === 'promoted')
-          .sort((a, b) => (b.lastRank || 0) - (a.lastRank || 0))[0] ?? aiSchools[0];
-      const nextTarget = reg.targetSchoolCount + 1;
+  // 0. LIBERDADE TOTAL DE TAMANHO DA DIVISÃO (8 a 18 escolas) para TODAS as divisões:
+  //    A IA articula aumentos (8 -> até 18) e reduções (18 -> até 8) de forma viva e estratégica,
+  //    considerando caixinha, risco de degola, concentração de receitas e o limiar estratégico de 13 escolas!
+  if (reg.targetSchoolCount < eligibility.maxTargetSchools && bounds.status !== 'critica') {
+    const expandProposer =
+      aiSchools
+        .filter(
+          (s) =>
+            s.lastRank >= Math.ceil(groupCount * 0.45) ||
+            s.lastSeasonMovement === 'promoted' ||
+            s.internalBoard?.vicePresidency.profile === 'articulador_liga'
+        )
+        .sort((a, b) => (b.lastRank || 0) - (a.lastRank || 0))[0] ?? aiSchools[0];
+    const maxJump = eligibility.maxTargetSchools - reg.targetSchoolCount;
+    // Estratégia inteligente: grupos com 10..12 escolas frequentemente articulam chegar a 13..14 para destravar 2+ acessos!
+    const aimingFor13Plus = reg.targetSchoolCount >= 10 && reg.targetSchoolCount <= 12 && !isTop;
+    const desiredJump = aimingFor13Plus
+      ? Math.min(maxJump, 13 - reg.targetSchoolCount + (bounds.status === 'superavit' ? 1 : 0))
+      : bounds.status === 'superavit'
+        ? Math.min(maxJump, maxJump >= 3 ? 2 + (hashStr(`exp-${divisionId}-${state.year}`) % 2) : maxJump)
+        : Math.min(maxJump, maxJump >= 2 ? 1 + (hashStr(`exp2-${divisionId}-${state.year}`) % 2) : 1);
+    const nextTarget = Math.min(
+      eligibility.maxTargetSchools,
+      Math.max(eligibility.minTargetSchools, reg.targetSchoolCount + Math.max(1, desiredJump))
+    );
+    if (nextTarget > reg.targetSchoolCount) {
       sizeIdeas.push({
         proposer: expandProposer,
-        title: `Ampliação gradual do ${div.shortName} para ${nextTarget} escolas`,
-        rationale: `Como o grupo possui menos de ${GROUP_SIZE_FREE_THRESHOLD} agremiações, ${expandProposer.shortName} propõe expandir gradualmente (+1) o formato para ${nextTarget} escolas (faixa oficial: ${GROUP_SIZE_MIN_SCHOOLS} a ${GROUP_SIZE_MAX_SCHOOLS}).`,
+        title: `Ampliação do ${div.shortName} para ${nextTarget} escolas`,
+        rationale: aimingFor13Plus
+          ? `Com liberdade estatutária (8 a 18 escolas), ${expandProposer.shortName} propõe ampliar o ${div.shortName} para ${nextTarget} participantes, ultrapassando a marca de 13 escolas e oxigenando o acesso.`
+          : `Amparada pela liberdade de formato (${GROUP_SIZE_MIN_SCHOOLS} a ${GROUP_SIZE_MAX_SCHOOLS} escolas), ${expandProposer.shortName} propõe expandir o ${div.shortName} de ${reg.targetSchoolCount} para ${nextTarget} agremiações.`,
         proposed: { ...reg, targetSchoolCount: nextTarget },
-        weight: bounds.status === 'superavit' ? 2.2 : 1.5,
+        weight: bounds.status === 'superavit' ? 2.5 : aimingFor13Plus ? 2.1 : 1.5,
       });
     }
-    if (reg.targetSchoolCount - 1 >= eligibility.minTargetSchools) {
-      const shrinkProposer =
-        aiSchools
-          .filter((s) => s.lastRank <= Math.max(4, Math.floor(groupCount * 0.4)) || Boolean(council?.memberSchoolIds.includes(s.id)))
-          .sort(comparePoliticalStanding)[0] ?? aiSchools[0];
-      const nextTarget = reg.targetSchoolCount - 1;
+  }
+
+  if (reg.targetSchoolCount > eligibility.minTargetSchools) {
+    const shrinkProposer =
+      aiSchools
+        .filter(
+          (s) =>
+            s.lastRank <= Math.max(4, Math.floor(groupCount * 0.4)) ||
+            Boolean(council?.memberSchoolIds.includes(s.id)) ||
+            s.internalBoard?.executiveBoard.profile === 'gestor_profissional'
+        )
+        .sort(comparePoliticalStanding)[0] ?? aiSchools[0];
+    const maxCut = reg.targetSchoolCount - eligibility.minTargetSchools;
+    // Escolas grandes em grupos de 13..15 podem propor reduzir para 12 (travando descenso em apenas 1 escola e concentrando receitas!)
+    const aimingForCompact12 = reg.targetSchoolCount >= 13 && reg.targetSchoolCount <= 15 && isTop;
+    const desiredCut = aimingForCompact12 && bounds.status !== 'superavit'
+      ? Math.min(maxCut, reg.targetSchoolCount - 12)
+      : bounds.status === 'critica' || reg.targetSchoolCount >= 16
+        ? Math.min(maxCut, 2 + (hashStr(`cut-${divisionId}-${state.year}`) % 3))
+        : Math.min(maxCut, 1 + (hashStr(`cut2-${divisionId}-${state.year}`) % 2));
+    const nextTarget = Math.max(eligibility.minTargetSchools, reg.targetSchoolCount - Math.max(1, desiredCut));
+    if (nextTarget < reg.targetSchoolCount) {
       sizeIdeas.push({
         proposer: shrinkProposer,
-        title: `Redução gradual do ${div.shortName} para ${nextTarget} escolas`,
+        title: `Enxugamento do ${div.shortName} para ${nextTarget} escolas`,
         rationale:
           bounds.status === 'apertada' || bounds.status === 'critica'
-            ? `Diante da caixinha ${bounds.statusLabel.toLowerCase()}, ${shrinkProposer.shortName} propõe enxugar gradualmente (-1) o ${div.shortName} para ${nextTarget} agremiações e reforçar o rateio.`
-            : `${shrinkProposer.shortName} defende um ajuste gradual (-1) para ${nextTarget} escolas buscando maior competitividade dentro do limite oficial (${GROUP_SIZE_MIN_SCHOOLS} a ${GROUP_SIZE_MAX_SCHOOLS}).`,
+            ? `Diante da caixinha ${bounds.statusLabel.toLowerCase()}, ${shrinkProposer.shortName} articula reduzir o ${div.shortName} de ${reg.targetSchoolCount} para ${nextTarget} escolas (faixa livre de ${GROUP_SIZE_MIN_SCHOOLS} a ${GROUP_SIZE_MAX_SCHOOLS}) para concentrar o rateio.`
+            : nextTarget <= 12 && reg.targetSchoolCount >= 13
+              ? `${shrinkProposer.shortName} propõe enxugar o ${div.shortName} para ${nextTarget} escolas, concentrando prestígio e estabelecendo descenso único (regra de ≤ 12 participantes).`
+              : `${shrinkProposer.shortName} articula reduzir o ${div.shortName} para ${nextTarget} participantes buscando maior competitividade e divisão mais enxuta das receitas.`,
         proposed: { ...reg, targetSchoolCount: nextTarget },
-        weight: bounds.status === 'apertada' || bounds.status === 'critica' ? 2.3 : 1.15,
+        weight: bounds.status === 'apertada' || bounds.status === 'critica' ? 2.7 : 1.65,
       });
     }
-  } else {
-    // GRUPOS COM 14+ ESCOLAS: ajuste LIVRE de participantes (8 a 18 escolas) + motor intenso de Acesso e Descenso
-    // 0. Propostas estratégicas LIVRES de quantidade de participantes (8 a 18)
-    if (reg.targetSchoolCount < eligibility.maxTargetSchools && bounds.status !== 'critica') {
-      const expandProposer =
-        aiSchools
-          .filter((s) => s.lastRank >= Math.ceil(groupCount * 0.45) || s.lastSeasonMovement === 'promoted')
-          .sort((a, b) => (b.lastRank || 0) - (a.lastRank || 0))[0] ?? aiSchools[0];
-      const maxJump = eligibility.maxTargetSchools - reg.targetSchoolCount;
-      const desiredJump =
-        bounds.status === 'superavit'
-          ? Math.min(maxJump, maxJump >= 3 ? 2 + (hashStr(`exp-${divisionId}-${state.year}`) % 2) : maxJump)
-          : Math.min(maxJump, maxJump >= 2 ? 2 : 1);
-      const nextTarget = Math.min(eligibility.maxTargetSchools, reg.targetSchoolCount + desiredJump);
-      if (nextTarget > reg.targetSchoolCount) {
-        sizeIdeas.push({
-          proposer: expandProposer,
-          title: `Ampliação livre do ${div.shortName} para ${nextTarget} escolas`,
-          rationale: `Com ${groupCount} agremiações no grupo (regime livre até ${GROUP_SIZE_MAX_SCHOOLS}), ${expandProposer.shortName} propõe abrir +${nextTarget - reg.targetSchoolCount} vaga(s) e levar o ${div.shortName} a ${nextTarget} participantes.`,
-          proposed: { ...reg, targetSchoolCount: nextTarget },
-          weight: bounds.status === 'superavit' ? 2.5 : 1.4,
-        });
-      }
-    }
-    if (reg.targetSchoolCount > eligibility.minTargetSchools) {
-      const shrinkProposer =
-        aiSchools
-          .filter(
-            (s) =>
-              s.lastRank <= Math.max(4, Math.floor(groupCount * 0.4)) ||
-              Boolean(council?.memberSchoolIds.includes(s.id))
-          )
-          .sort(comparePoliticalStanding)[0] ?? aiSchools[0];
-      const maxCut = reg.targetSchoolCount - eligibility.minTargetSchools;
-      const desiredCut =
-        bounds.status === 'critica' || reg.targetSchoolCount >= 16
-          ? Math.min(maxCut, 2 + (hashStr(`cut-${divisionId}-${state.year}`) % 3))
-          : Math.min(maxCut, 1 + (hashStr(`cut2-${divisionId}-${state.year}`) % 2));
-      const nextTarget = Math.max(eligibility.minTargetSchools, reg.targetSchoolCount - desiredCut);
-      if (nextTarget < reg.targetSchoolCount) {
-        sizeIdeas.push({
-          proposer: shrinkProposer,
-          title: `Enxugamento livre do ${div.shortName} para ${nextTarget} escolas`,
-          rationale:
-            bounds.status === 'apertada' || bounds.status === 'critica'
-              ? `Diante da caixinha ${bounds.statusLabel.toLowerCase()} e amparada pelo regime livre (≥ ${GROUP_SIZE_FREE_THRESHOLD} escolas), ${shrinkProposer.shortName} propõe reduzir diretamente em -${reg.targetSchoolCount - nextTarget} vaga(s) para ${nextTarget} agremiações.`
-              : `Com o grupo em regime livre (≥ ${GROUP_SIZE_FREE_THRESHOLD} escolas), ${shrinkProposer.shortName} articula cortar ${reg.targetSchoolCount - nextTarget} vaga(s) para concentrar prestígio e receitas em ${nextTarget} escolas.`,
-          proposed: { ...reg, targetSchoolCount: nextTarget },
-          weight: bounds.status === 'apertada' || bounds.status === 'critica' ? 2.7 : 1.65,
-        });
-      }
-    }
-    // 1. Propostas estratégicas de ACESSO (sobem) conforme a Caixinha, tabela e rivalidades
+  }
+
+  // 1. Propostas estratégicas de ACESSO e DESCENSO (2+ vagas): EXCLUSIVAS para divisões com 13 ou mais participantes!
+  if (eligibility.canEditAccessRelegation) {
+    // 1a. Propostas estratégicas de ACESSO (sobem) conforme a Caixinha, tabela e rivalidades
     if (!isTop && reg.promotionCount < bounds.maxPromotion) {
       const contenders = aiSchools
         .filter(

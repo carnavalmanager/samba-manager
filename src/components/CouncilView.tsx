@@ -192,7 +192,7 @@ export function CouncilView({
   const activePlenaryDivisions = useMemo(() => {
     return Object.values(state.divisions)
       .filter((d) => d.leagueId === selectedLeagueId)
-      .filter((d) => d.tier < (d.city === 'RJ' ? 5 : 7))
+      .filter((d) => d.tier < (d.city === 'RJ' ? 5 : 8))
       .filter((d) => Boolean(state.apuracaoCompleted[d.id]) || state.phase === 'offseason')
       .map((d) => ({
         division: d,

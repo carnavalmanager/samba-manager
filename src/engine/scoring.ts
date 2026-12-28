@@ -121,26 +121,32 @@ export interface TiebreakerComparable {
   totalPenaltyTenths?: IntTenths;
   validTenCount?: number;
   totalTenCount?: number;
+  sortedAllScores?: IntTenths[];
+  paradeSlot?: number;
+  schoolId?: string;
   quesitoValidSums: Partial<Record<QuesitoId, IntTenths>>;
   quesitoDiscardedSums?: Partial<Record<QuesitoId, IntTenths>>;
 }
 
 function countTensFromQuesitos(
   quesitos: Partial<Record<QuesitoId, QuesitoResult>>
-): { validTenCount: number; totalTenCount: number } {
+): { validTenCount: number; totalTenCount: number; sortedAllScores: IntTenths[] } {
   let validTenCount = 0;
   let totalTenCount = 0;
+  const allScores: IntTenths[] = [];
   for (const qId of ALL_QUESITOS) {
     const q = quesitos[qId];
     if (!q) continue;
     for (const sc of q.scores) {
+      allScores.push(sc.value);
       if (sc.value >= 100) {
         totalTenCount += 1;
         if (!sc.discarded) validTenCount += 1;
       }
     }
   }
-  return { validTenCount, totalTenCount };
+  allScores.sort((x, y) => y - x);
+  return { validTenCount, totalTenCount, sortedAllScores: allScores };
 }
 
 /**
@@ -151,15 +157,18 @@ function countTensFromQuesitos(
  * 4. Soma geral das notas descartadas
  * 5. Quantidade de notas 10,0 (válidas primeiro, depois totais)
  * 6. Menor total de penalidades de pista
- * 7. Empate absoluto (posição dividida)
+ * 7. Distribuição de notas individuais mais altas (9,9, 9,8, ...)
+ * 8. Quando `resolveAbsoluteTie` é true (fim da apuração): desempate regulamentar final
+ *    (ordem oficial de desfile / sorteio da liga), impedindo empate absoluto no resultado final.
  *
- * Retorna < 0 se A fica na frente de B, > 0 se B fica na frente de A, 0 se empate absoluto.
+ * Retorna < 0 se A fica na frente de B, > 0 se B fica na frente de A, 0 apenas durante parciais.
  */
 export function compareParadeResults(
   a: TiebreakerComparable,
   b: TiebreakerComparable,
   tiebreakerOrder: QuesitoId[],
-  city: CityId
+  city: CityId,
+  options?: { resolveAbsoluteTie?: boolean }
 ): { diff: number; reason?: string; detail?: string } {
   if (a.finalTotalTenths !== b.finalTotalTenths) {
     return { diff: b.finalTotalTenths - a.finalTotalTenths };
@@ -239,10 +248,48 @@ export function compareParadeResults(
     };
   }
 
+  // 7. Distribuição de notas individuais mais altas (ex: mais notas 9,9 antes de 9,8)
+  if (a.sortedAllScores && b.sortedAllScores) {
+    const len = Math.max(a.sortedAllScores.length, b.sortedAllScores.length);
+    for (let idx = 0; idx < len; idx++) {
+      const sa = a.sortedAllScores[idx] ?? 0;
+      const sb = b.sortedAllScores[idx] ?? 0;
+      if (sa !== sb) {
+        return {
+          diff: sb - sa,
+          reason: `Desempate pela maior sequência de notas (${formatTenths(sa)} × ${formatTenths(sb)})`,
+          detail: `Distribuição de notas individuais nas cabines (${formatTenths(sa)} × ${formatTenths(sb)})`,
+        };
+      }
+    }
+  }
+
+  // 8. Desempate regulamentar final (impede empate absoluto ao fim da apuração)
+  if (options?.resolveAbsoluteTie) {
+    const slotA = a.paradeSlot ?? 0;
+    const slotB = b.paradeSlot ?? 0;
+    if (slotA !== slotB) {
+      return {
+        diff: slotA - slotB,
+        reason: `Desempate regulamentar final (ordem oficial de desfile: ${slotA}ª × ${slotB}ª)`,
+        detail: `Critério final do regulamento da liga (ordem de desfile: ${slotA}ª × ${slotB}ª)`,
+      };
+    }
+    const idA = a.schoolId ?? '';
+    const idB = b.schoolId ?? '';
+    if (idA !== idB) {
+      return {
+        diff: idA.localeCompare(idB),
+        reason: 'Desempate regulamentar final (sorteio oficial da liga)',
+        detail: 'Critério final do regulamento definido por sorteio oficial da liga',
+      };
+    }
+  }
+
   return {
     diff: 0,
-    reason: 'Empate absoluto (posição dividida)',
-    detail: 'Todos os critérios de desempate (válidas, descartadas, 10,0 e penalidades) empatados',
+    reason: 'Empate parcial em andamento',
+    detail: 'Empate parcial enquanto há envelopes pendentes de leitura',
   };
 }
 
@@ -278,6 +325,9 @@ export function rankDivisionResults(
       totalPenaltyTenths: r.totalPenaltyTenths,
       validTenCount: tens.validTenCount,
       totalTenCount: tens.totalTenCount,
+      sortedAllScores: tens.sortedAllScores,
+      paradeSlot: r.paradeSlot,
+      schoolId: r.schoolId,
       quesitoValidSums,
       quesitoDiscardedSums,
     };
@@ -288,13 +338,14 @@ export function rankDivisionResults(
       toComparable(a),
       toComparable(b),
       regulation.tiebreakerOrder,
-      city
+      city,
+      { resolveAbsoluteTie: true }
     );
     if (cmp.diff !== 0) return cmp.diff;
     return a.paradeSlot - b.paradeSlot;
   });
 
-  // Atribui posições e registra motivo detalhado do desempate quando o total geral é idêntico
+  // Atribui posições únicas (nunca permite empate absoluto ao final da apuração!)
   for (let i = 0; i < cloned.length; i++) {
     if (i === 0) {
       cloned[i].rank = 1;
@@ -302,30 +353,19 @@ export function rankDivisionResults(
     }
     const prev = cloned[i - 1];
     const curr = cloned[i];
+    curr.rank = i + 1;
     if (curr.finalTotalTenths === prev.finalTotalTenths) {
       const cmp = compareParadeResults(
         toComparable(prev),
         toComparable(curr),
         regulation.tiebreakerOrder,
-        city
+        city,
+        { resolveAbsoluteTie: true }
       );
-      if (cmp.diff === 0) {
-        curr.rank = prev.rank;
-        curr.isTied = true;
-        prev.isTied = true;
-        curr.tiebreakerUsed = cmp.reason;
-        prev.tiebreakerUsed = cmp.reason;
-        curr.tiebreakerDetail = cmp.detail;
-        prev.tiebreakerDetail = cmp.detail;
-      } else {
-        curr.rank = i + 1;
-        prev.tiebreakerUsed = prev.tiebreakerUsed ?? cmp.reason;
-        curr.tiebreakerUsed = cmp.reason;
-        prev.tiebreakerDetail = prev.tiebreakerDetail ?? cmp.detail;
-        curr.tiebreakerDetail = cmp.detail;
-      }
-    } else {
-      curr.rank = i + 1;
+      prev.tiebreakerUsed = prev.tiebreakerUsed ?? cmp.reason;
+      curr.tiebreakerUsed = cmp.reason;
+      prev.tiebreakerDetail = prev.tiebreakerDetail ?? cmp.detail;
+      curr.tiebreakerDetail = cmp.detail;
     }
   }
 
@@ -467,6 +507,10 @@ export function computeLiveStandings(
     };
   });
 
+  const paradeSlotBySchool = new Map(byParade.map((r) => [r.schoolId, r.paradeSlot]));
+  const totalDivisionEnvelopes = numSchools * numJudges * regulation.readingOrder.length;
+  const allEnvelopesRevealed = totalDivisionEnvelopes > 0 && revealedCount >= totalDivisionEnvelopes;
+
   const toComparable = (r: LiveRowStanding): TiebreakerComparable => {
     const quesitoValidSums: Partial<Record<QuesitoId, IntTenths>> = {};
     const quesitoDiscardedSums: Partial<Record<QuesitoId, IntTenths>> = {};
@@ -481,19 +525,21 @@ export function computeLiveStandings(
       totalPenaltyTenths: r.totalPenaltyTenths,
       validTenCount: tens.validTenCount,
       totalTenCount: tens.totalTenCount,
+      sortedAllScores: tens.sortedAllScores,
+      paradeSlot: paradeSlotBySchool.get(r.schoolId) ?? 0,
+      schoolId: r.schoolId,
       quesitoValidSums,
       quesitoDiscardedSums,
     };
   };
-
-  const paradeSlotBySchool = new Map(byParade.map((r) => [r.schoolId, r.paradeSlot]));
 
   rows.sort((a, b) => {
     const cmp = compareParadeResults(
       toComparable(a),
       toComparable(b),
       regulation.tiebreakerOrder,
-      city
+      city,
+      { resolveAbsoluteTie: allEnvelopesRevealed }
     );
     if (cmp.diff !== 0) return cmp.diff;
     return (paradeSlotBySchool.get(a.schoolId) ?? 0) - (paradeSlotBySchool.get(b.schoolId) ?? 0);
@@ -511,9 +557,10 @@ export function computeLiveStandings(
         toComparable(prev),
         toComparable(curr),
         regulation.tiebreakerOrder,
-        city
+        city,
+        { resolveAbsoluteTie: allEnvelopesRevealed }
       );
-      if (cmp.diff === 0) {
+      if (cmp.diff === 0 && !allEnvelopesRevealed) {
         curr.rank = prev.rank;
         curr.isTied = true;
         prev.isTied = true;

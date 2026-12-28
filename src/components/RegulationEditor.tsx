@@ -108,7 +108,7 @@ export function RegulationEditor({
     (s) => s.divisionId === division.id
   ).length;
 
-  const isBottomTier = division.tier === (division.city === 'RJ' ? 5 : 7);
+  const isBottomTier = division.tier === (division.city === 'RJ' ? 5 : 8);
   const isDivisionApuracaoDone =
     Boolean(state.apuracaoCompleted[division.id]) || state.phase === 'offseason';
   const threatenedBigSchools =
@@ -646,45 +646,40 @@ export function RegulationEditor({
 
         <div className="mt-4 rounded-lg border border-[#D4AF37]/25 bg-[#D4AF37]/6 px-3.5 py-2.5 text-xs text-[#E5E7EB]">
           <span className="font-semibold text-[#F2D675]">
-            Artigo de Participantes ({GROUP_SIZE_MIN_SCHOOLS} a {GROUP_SIZE_MAX_SCHOOLS} escolas):
+            Artigo de Participantes ({GROUP_SIZE_MIN_SCHOOLS} a {GROUP_SIZE_MAX_SCHOOLS} escolas) e
+            Acesso/Descenso:
           </span>{' '}
-          {regEligibility.canEditGroupSizeFreely ? (
+          este grupo possui{' '}
+          <span className="font-mono font-semibold tabular-nums text-[#F1EFEA]">
+            {currentSchoolsInDiv}
+          </span>{' '}
+          agremiações. As escolas têm{' '}
+          <span className="font-semibold text-[#F1EFEA]">liberdade total</span> para propor aumentar
+          de{' '}
+          <span className="font-mono tabular-nums text-[#F1EFEA]">{GROUP_SIZE_MIN_SCHOOLS}</span>{' '}
+          até{' '}
+          <span className="font-mono tabular-nums text-[#F1EFEA]">{GROUP_SIZE_MAX_SCHOOLS}</span>{' '}
+          escolas ou reduzir de{' '}
+          <span className="font-mono tabular-nums text-[#F1EFEA]">{GROUP_SIZE_MAX_SCHOOLS}</span>{' '}
+          até{' '}
+          <span className="font-mono tabular-nums text-[#F1EFEA]">{GROUP_SIZE_MIN_SCHOOLS}</span>.{' '}
+          {regEligibility.canEditAccessRelegation ? (
             <>
-              este grupo possui{' '}
-              <span className="font-mono font-semibold tabular-nums text-[#F1EFEA]">
-                {currentSchoolsInDiv}
-              </span>{' '}
-              agremiações (≥ {GROUP_SIZE_FREE_THRESHOLD}). O aumento ou a redução da quantidade de
-              participantes pode ocorrer de{' '}
-              <span className="font-semibold text-[#F1EFEA]">forma livre</span> entre{' '}
-              <span className="font-mono tabular-nums text-[#F1EFEA]">
-                {GROUP_SIZE_MIN_SCHOOLS}
-              </span>{' '}
-              e{' '}
-              <span className="font-mono tabular-nums text-[#F1EFEA]">
-                {GROUP_SIZE_MAX_SCHOOLS}
-              </span>{' '}
-              escolas, além de liberar propostas de Acesso e Descenso conforme a caixinha.
+              Por contar com{' '}
+              <span className="font-semibold text-emerald-300">
+                {REGULATION_ACCESS_REL_MIN_SCHOOLS} ou mais participantes
+              </span>
+              , o grupo está liberado para propor acesso e descenso de{' '}
+              <span className="font-semibold text-[#F1EFEA]">2 ou mais escolas</span> conforme a
+              caixinha.
             </>
           ) : (
             <>
-              este grupo possui{' '}
-              <span className="font-mono font-semibold tabular-nums text-[#F1EFEA]">
-                {currentSchoolsInDiv}
-              </span>{' '}
-              agremiações (&lt; {GROUP_SIZE_FREE_THRESHOLD}). O aumento ou a redução de participantes
-              deve ocorrer de{' '}
-              <span className="font-semibold text-[#F1EFEA]">forma gradual (±1 por plenária)</span>{' '}
-              dentro da faixa de{' '}
-              <span className="font-mono tabular-nums text-[#F1EFEA]">
-                {GROUP_SIZE_MIN_SCHOOLS}
-              </span>{' '}
-              a{' '}
-              <span className="font-mono tabular-nums text-[#F1EFEA]">
-                {GROUP_SIZE_MAX_SCHOOLS}
-              </span>{' '}
-              escolas; Acesso e Descenso ficam travados até atingir {REGULATION_ACCESS_REL_MIN_SCHOOLS}{' '}
-              agremiações.
+              Por contar com{' '}
+              <span className="font-semibold text-amber-300">12 ou menos participantes</span>, sobe
+              e cai <span className="font-semibold text-[#F1EFEA]">sempre apenas 1 escola</span>{' '}
+              (2 ou mais vagas só são liberadas a partir de {REGULATION_ACCESS_REL_MIN_SCHOOLS}{' '}
+              participantes).
             </>
           )}
         </div>
@@ -693,10 +688,7 @@ export function RegulationEditor({
           {regEligibility.canEditGroupSize && (
             <label className="block">
               <span className="flex items-center justify-between text-xs text-[#98A0B3]">
-                <span>
-                  Participantes do grupo (
-                  {regEligibility.canEditGroupSizeFreely ? 'ajuste livre' : 'ajuste gradual'})
-                </span>
+                <span>Participantes do grupo (ajuste livre 8–18)</span>
                 <span className="font-mono text-[10px] tabular-nums text-[#F2D675]">
                   Atual: {currentSchoolsInDiv} · Meta: {officialReg.targetSchoolCount}
                 </span>
@@ -709,12 +701,11 @@ export function RegulationEditor({
               >
                 {regEligibility.allowedSizeOptions.map((n) => {
                   const diff = n - officialReg.targetSchoolCount;
-                  const modeTag = regEligibility.canEditGroupSizeFreely ? 'livre' : 'gradual';
                   const label =
                     diff > 0
-                      ? `${n} escolas (+${diff} · ${modeTag})`
+                      ? `${n} escolas (+${diff} · expansão)`
                       : diff < 0
-                        ? `${n} escolas (${diff} · ${modeTag})`
+                        ? `${n} escolas (${diff} · redução)`
                         : `${n} escolas (manter atual)`;
                   return (
                     <option key={n} value={n}>
@@ -724,9 +715,8 @@ export function RegulationEditor({
                 })}
               </select>
               <span className="mt-1 block text-[10px] text-[#8A93A8]">
-                {regEligibility.canEditGroupSizeFreely
-                  ? `Regime livre (≥ ${GROUP_SIZE_FREE_THRESHOLD} escolas): escolha qualquer meta de ${GROUP_SIZE_MIN_SCHOOLS} a ${GROUP_SIZE_MAX_SCHOOLS} participantes.`
-                  : `Regime gradual (< ${GROUP_SIZE_FREE_THRESHOLD} escolas): variação de ±1 por plenária, entre ${GROUP_SIZE_MIN_SCHOOLS} e ${GROUP_SIZE_MAX_SCHOOLS} participantes.`}
+                Liberdade total para propor de {GROUP_SIZE_MIN_SCHOOLS} até{' '}
+                {GROUP_SIZE_MAX_SCHOOLS} participantes (aumentar ou reduzir).
               </span>
             </label>
           )}
@@ -777,8 +767,8 @@ export function RegulationEditor({
             {division.tier > 1 && (
               <span className="mt-1 block text-[10px] text-[#8A93A8]">
                 {regEligibility.canEditAccessRelegation
-                  ? 'Independente: alterações neste grupo não interferem no regulamento dos demais grupos.'
-                  : `Liberado apenas quando o grupo alcançar ${REGULATION_ACCESS_REL_MIN_SCHOOLS} ou mais escolas.`}
+                  ? 'Independente: 2+ vagas permitidas (divisão com 13 ou mais escolas).'
+                  : `Regra fixa (≤ 12 escolas): sobe sempre apenas 1 escola. 2+ vagas liberam a partir de ${REGULATION_ACCESS_REL_MIN_SCHOOLS} escolas.`}
               </span>
             )}
           </label>
@@ -836,8 +826,8 @@ export function RegulationEditor({
             {!isBottomTier && (
               <span className="mt-1 block text-[10px] text-[#8A93A8]">
                 {regEligibility.canEditAccessRelegation
-                  ? 'Independente: votado conforme a caixinha, sem interferir em nenhum outro grupo.'
-                  : `Liberado apenas quando o grupo alcançar ${REGULATION_ACCESS_REL_MIN_SCHOOLS} ou mais escolas.`}
+                  ? 'Independente: 2+ rebaixamentos permitidos (divisão com 13 ou mais escolas).'
+                  : `Regra fixa (≤ 12 escolas): cai sempre apenas 1 escola. 2+ vagas liberam a partir de ${REGULATION_ACCESS_REL_MIN_SCHOOLS} escolas.`}
               </span>
             )}
           </label>

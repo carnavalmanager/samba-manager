@@ -4,9 +4,13 @@
  */
 
 import {
+  EnredoRotationContext,
   buildNextRetiredEnredoTitles,
+  buildNextRetiredSubjectKeys,
   collectGlobalUsedEnredoKeys,
+  collectGlobalUsedSubjectKeys,
   generateSambaCandidates,
+  getDivisionEnredoCategoryCounts,
   pickUniqueCpuEnredo,
   scaleEnredoBonus,
 } from '../data/enredos';
@@ -39,9 +43,20 @@ import {
 } from './appeals';
 import {
   getSchoolPayroll,
+  normalizeSalaryByRenown,
+  processPostApuracaoAiSegmentChanges,
   runOffseasonMarketAI,
   updateProfessionalsReputationFromResults,
 } from './market';
+import {
+  ensureMspbAcademiesState,
+  processPostApuracaoAiAcademyPromotions,
+  rolloverMspbAcademiesForNextSeason,
+} from './mspbAcademy';
+import {
+  ensureCarnavalescoGenerationState,
+  rolloverCarnavalescoGenerationForNextSeason,
+} from './carnavalescoDossier';
 import {
   auditBroadcastContractsOnSeasonRollover,
   buildCaixinhaAdjustmentNews,
@@ -69,7 +84,11 @@ import {
   recordElectionLossCooldown,
   syncAllSchoolsAlegoriasByCarnavalesco,
 } from './governance';
-import { ensureSchoolsFinanceState, rolloverFinanceForNextSeason } from './finance';
+import {
+  ensureSchoolsFinanceState,
+  rolloverFinanceForNextSeason,
+  runAiFinancialReinforcementAndComebackAI,
+} from './finance';
 import {
   applyPatronParadeInterference,
   ensurePatronsState,
@@ -103,6 +122,15 @@ import {
 } from './carnavalescoHistory';
 import { formatTenths } from './scoring';
 import { simulateDivisionParades } from './simulation';
+import {
+  computeSchoolBoardEffects,
+  ensureAllSchoolInternalBoards,
+  evolveAllSchoolInternalBoards,
+} from './schoolBoard';
+import {
+  archiveYoutubeRankingsForNextSeason,
+  publishJanuaryYoutubeSambaRankings,
+} from './youtubeSambaRanking';
 
 const CPU_PRES_FIRST = [
   'Antônio', 'Almir', 'Solange', 'Cátia', 'Fábio', 'Renato', 'Marcos', 'Guilherme',
@@ -571,6 +599,7 @@ export function imposeCarnavalescoAutoredEnredo(params: {
   usedGlobalTitles: Set<string>;
   professionals?: Record<string, Professional>;
   allowAiPresidentOverride?: boolean;
+  rotationContext?: EnredoRotationContext;
 }): {
   enredo: EnredoOption;
   enredoImposedBy: NonNullable<School['preparation']['enredoImposedBy']>;
@@ -584,6 +613,7 @@ export function imposeCarnavalescoAutoredEnredo(params: {
     usedGlobalTitles,
     professionals,
     allowAiPresidentOverride = false,
+    rotationContext,
   } = params;
 
   const hiredCarn = professionals
@@ -594,7 +624,14 @@ export function imposeCarnavalescoAutoredEnredo(params: {
   const carnName = hiredCarn?.name ?? 'Comissão de Carnaval';
   const carnOvr = hiredCarn?.overall ?? 72;
 
-  const basePick = pickUniqueCpuEnredo(school, year, seedOffset, usedGlobalTitles, division.tier);
+  const basePick = pickUniqueCpuEnredo(
+    school,
+    year,
+    seedOffset,
+    usedGlobalTitles,
+    division.tier,
+    rotationContext
+  );
   const ovrBoost = carnOvr >= 88 ? 2 : carnOvr >= 78 ? 1 : carnOvr < 65 ? -1 : 0;
   const carnEnredo: EnredoOption = {
     ...basePick,
@@ -621,7 +658,8 @@ export function imposeCarnavalescoAutoredEnredo(params: {
         year,
         seedOffset + 137,
         usedGlobalTitles,
-        division.tier
+        division.tier,
+        rotationContext
       );
       const chosenByPres: EnredoOption = needsCash && presPick.sponsorshipBonus <= 0
         ? {
@@ -673,13 +711,23 @@ export function prepareSchoolsForSeason(
   autoFinishCpu = false,
   retiredEnredoTitles?: string[],
   professionals?: Record<string, Professional>,
-  priceIndex = 1
+  priceIndex = 1,
+  retiredSubjectKeys?: string[]
 ): Record<string, School> {
   const updated: Record<string, School> = {};
   const schoolList = Object.values(schools);
 
-  // Rastreia GLOBALMENTE todos os títulos já usados no ano em TODAS as 103 escolas + anos anteriores
+  // Rastreia GLOBALMENTE todos os títulos já usados + eixos temáticos ativos/descansando + distribuição por divisão
   const usedGlobalTitles = collectGlobalUsedEnredoKeys(schools, retiredEnredoTitles);
+  const subjectCtx = collectGlobalUsedSubjectKeys(schools, retiredSubjectKeys);
+  const divCatCache = new Map<
+    string,
+    { counts: Record<EnredoOption['category'], number>; divisionSize: number }
+  >();
+  for (const divId of Object.keys(divisions)) {
+    const info = getDivisionEnredoCategoryCounts(schools, divId);
+    divCatCache.set(divId, { counts: info.counts, divisionSize: info.divisionSize });
+  }
 
   for (let i = 0; i < schoolList.length; i++) {
     const s = schoolList[i];
@@ -698,6 +746,7 @@ export function prepareSchoolsForSeason(
 
     if (!isPlayer) {
       if (!enredo) {
+        const divTracker = divCatCache.get(s.divisionId);
         const imposed = imposeCarnavalescoAutoredEnredo({
           school: s,
           division: div,
@@ -706,6 +755,12 @@ export function prepareSchoolsForSeason(
           usedGlobalTitles,
           professionals,
           allowAiPresidentOverride: true,
+          rotationContext: {
+            activeSubjectKeys: subjectCtx.activeThisSeason,
+            retiredSubjectKeys: subjectCtx.recentRetired,
+            divisionCategoryCounts: divTracker?.counts,
+            divisionSize: divTracker?.divisionSize ?? 12,
+          },
         });
         enredo = imposed.enredo;
         enredoImposedBy = imposed.enredoImposedBy;
@@ -768,6 +823,11 @@ export function prepareSchoolsForSeason(
         const infraAlegBoost = (infraBarracao - 2) * 2.4;
         const infraEnsaioBoost = (infraQuadra - 2) * 0.55;
         const survivalEnsaioBoost = isSurvivalFocus ? 2.2 : isCompensatoryPressure ? 1.1 : 0;
+        const comebackIntensity = s.relegationComebackPlan?.intensity;
+        const comebackPrepBoost =
+          comebackIntensity === 'total' ? 9 : comebackIntensity === 'competitivo' ? 5 : 0;
+        const comebackEnsaioBoost =
+          comebackIntensity === 'total' ? 2.2 : comebackIntensity === 'competitivo' ? 1.1 : 0;
 
         // Em crise de caixa sem inadimplência grave, escola enxuga alegorias para salvar fantasias e ensaios
         const tightCashTradeoff = s.budget < s.annualRevenue * 0.12 && !s.financialCrisis;
@@ -780,6 +840,7 @@ export function prepareSchoolsForSeason(
               (66 +
                 budgetHealth * 18 +
                 contenderBoost +
+                comebackPrepBoost +
                 infraAlegBoost +
                 (tightCashTradeoff ? -5 : 0) +
                 Math.random() * 11) *
@@ -796,6 +857,7 @@ export function prepareSchoolsForSeason(
               (68 +
                 budgetHealth * 17 +
                 contenderBoost +
+                comebackPrepBoost +
                 infraAlegBoost * 0.7 +
                 (isSurvivalFocus ? 3 : 0) +
                 Math.random() * 10) *
@@ -813,6 +875,7 @@ export function prepareSchoolsForSeason(
                 (s.community / 100) * 4.5 +
                 infraEnsaioBoost +
                 survivalEnsaioBoost +
+                comebackEnsaioBoost +
                 (isContender ? 1.2 : 0) +
                 Math.random() * 1.8) *
                 (s.financialCrisis ? 0.72 : 1)
@@ -876,6 +939,15 @@ export function runMonthlyAiBarracaoTick(state: GameState, monthIdx: number): Ga
   }
 
   const usedGlobalTitles = collectGlobalUsedEnredoKeys(state.schools, state.retiredEnredoTitles);
+  const subjectCtx = collectGlobalUsedSubjectKeys(state.schools, state.retiredSubjectKeys);
+  const divCatCache = new Map<
+    string,
+    { counts: Record<EnredoOption['category'], number>; divisionSize: number }
+  >();
+  for (const divId of Object.keys(state.divisions)) {
+    const info = getDivisionEnredoCategoryCounts(state.schools, divId);
+    divCatCache.set(divId, { counts: info.counts, divisionSize: info.divisionSize });
+  }
   const allSchools = Object.values(state.schools);
   let headlineCount = 0;
 
@@ -897,8 +969,9 @@ export function runMonthlyAiBarracaoTick(state: GameState, monthIdx: number): Ga
     const prep = { ...s.preparation };
     let nextBudget = s.budget;
 
-    // 1. Garantia de Enredo imposto pelo Carnavalesco virtual (Abril–Maio)
+    // 1. Garantia de Enredo imposto pelo Carnavalesco virtual (Abril–Maio) com rotatividade competitiva
     if (!prep.enredo && monthIdx >= 3) {
+      const divTracker = divCatCache.get(s.divisionId);
       const imposed = imposeCarnavalescoAutoredEnredo({
         school: s,
         division: div,
@@ -907,6 +980,12 @@ export function runMonthlyAiBarracaoTick(state: GameState, monthIdx: number): Ga
         usedGlobalTitles,
         professionals: state.professionals,
         allowAiPresidentOverride: true,
+        rotationContext: {
+          activeSubjectKeys: subjectCtx.activeThisSeason,
+          retiredSubjectKeys: subjectCtx.recentRetired,
+          divisionCategoryCounts: divTracker?.counts,
+          divisionSize: divTracker?.divisionSize ?? 12,
+        },
       });
       prep.enredo = imposed.enredo;
       prep.enredoImposedBy = imposed.enredoImposedBy;
@@ -1021,6 +1100,7 @@ export function runMonthlyAiBarracaoTick(state: GameState, monthIdx: number): Ga
       }
     }
 
+    const boardEffects = computeSchoolBoardEffects(s);
     const alegGain = Math.max(
       1,
       Math.round(
@@ -1031,6 +1111,7 @@ export function runMonthlyAiBarracaoTick(state: GameState, monthIdx: number): Ga
           fundingFactor *
           crisisDrag *
           eventMult *
+          boardEffects.barracaoEfficiencyMult *
           (0.88 + (carnLuxo / 100) * 0.16) *
           (0.88 + Math.random() * 0.24)
       )
@@ -1045,6 +1126,7 @@ export function runMonthlyAiBarracaoTick(state: GameState, monthIdx: number): Ga
           fundingFactor *
           crisisDrag *
           eventMult *
+          boardEffects.barracaoEfficiencyMult *
           (0.90 + Math.random() * 0.22)
       )
     );
@@ -1117,6 +1199,8 @@ export function createInitialGameState(): GameState {
 
   // Inicia a temporada em Março com enredos/planejamento inicial — barracões avançam mês a mês via IA viva!
   schools = prepareSchoolsForSeason(schools, divisions, year, null, false, undefined, professionals, 1);
+  // Inicializa estrutura administrativa interna (Vice-Presidência, Direção Executiva, Conselho e Secretaria) em todas as escolas
+  ensureAllSchoolInternalBoards(schools, divisions, year);
 
   const raw: GameState = {
     version: 2,
@@ -1148,11 +1232,15 @@ export function createInitialGameState(): GameState {
     lastSavedAt: new Date().toISOString(),
   };
 
-  const initialized = ensureCarnavalescoHistoriesState(
-    syncAllSchoolsAlegoriasByCarnavalesco(
-      seedInitialAiQuadraDynamics(
-        ensureEconomyState(
-          ensurePatronsState(ensureSchoolsFinanceState(ensureCouncilsState(ensureDivisionFundsState(raw))))
+  const initialized = ensureCarnavalescoGenerationState(
+    ensureMspbAcademiesState(
+      ensureCarnavalescoHistoriesState(
+        syncAllSchoolsAlegoriasByCarnavalesco(
+          seedInitialAiQuadraDynamics(
+            ensureEconomyState(
+              ensurePatronsState(ensureSchoolsFinanceState(ensureCouncilsState(ensureDivisionFundsState(raw))))
+            )
+          )
         )
       )
     )
@@ -1181,7 +1269,8 @@ export function startApuracaoPhase(state: GameState): GameState {
     true,
     afterSync.retiredEnredoTitles,
     afterSync.professionals,
-    priceIndex
+    priceIndex,
+    afterSync.retiredSubjectKeys
   );
 
   if (afterSync.playerSchoolId && !afterSync.directorMode) {
@@ -1194,7 +1283,18 @@ export function startApuracaoPhase(state: GameState): GameState {
           afterSync.retiredEnredoTitles,
           ps.id
         );
-        ps.preparation.enredo = pickUniqueCpuEnredo(ps, afterSync.year, 0, globalUsed, div.tier);
+        const subjCtx = collectGlobalUsedSubjectKeys(
+          preppedSchools,
+          afterSync.retiredSubjectKeys,
+          ps.id
+        );
+        const divInfo = getDivisionEnredoCategoryCounts(preppedSchools, ps.divisionId, ps.id);
+        ps.preparation.enredo = pickUniqueCpuEnredo(ps, afterSync.year, 0, globalUsed, div.tier, {
+          activeSubjectKeys: subjCtx.activeThisSeason,
+          retiredSubjectKeys: subjCtx.recentRetired,
+          divisionCategoryCounts: divInfo.counts,
+          divisionSize: divInfo.divisionSize,
+        });
       }
       if (!ps.preparation.samba) {
         const cands =
@@ -1229,31 +1329,37 @@ export function startApuracaoPhase(state: GameState): GameState {
     }
   }
 
+  // Garante que o Ranking YouTube de Janeiro esteja publicado caso o jogador tenha avançado direto para a apuração
+  const preSimState = publishJanuaryYoutubeSambaRankings({
+    ...afterSync,
+    schools: preppedSchools,
+  }).nextState;
+
   const currentResults: Partial<Record<DivisionId, SchoolParadeResult[]>> = {
-    ...afterSync.currentResults,
+    ...preSimState.currentResults,
   };
-  let workingSchools = preppedSchools;
-  let workingPatrons = afterSync.patrons ?? {};
-  const addedPatronIncidents = [...(afterSync.patronIncidents ?? [])];
+  let workingSchools = preSimState.schools;
+  let workingPatrons = preSimState.patrons ?? {};
+  const addedPatronIncidents = [...(preSimState.patronIncidents ?? [])];
   const patronNews: MarketNewsItem[] = [];
 
-  for (const divId of Object.keys(afterSync.divisions) as DivisionId[]) {
+  for (const divId of Object.keys(preSimState.divisions) as DivisionId[]) {
     if (!currentResults[divId]) {
       let simulated = simulateDivisionParades(
-        afterSync.divisions[divId],
+        preSimState.divisions[divId],
         workingSchools,
-        afterSync.professionals,
-        { ...afterSync, schools: workingSchools, patrons: workingPatrons }
+        preSimState.professionals,
+        { ...preSimState, schools: workingSchools, patrons: workingPatrons }
       );
       // Somente contraventores (IA) podem tentar influenciar notas na apuração (com risco de MP)
       const interf = applyPatronParadeInterference(
-        { ...afterSync, schools: workingSchools, patrons: workingPatrons },
+        { ...preSimState, schools: workingSchools, patrons: workingPatrons },
         divId,
         simulated
       );
       if (interf.incidents.length > 0) {
-        const d = afterSync.divisions[divId];
-        const holdingProtected = getDivisionHoldingMemberIds(afterSync, divId);
+        const d = preSimState.divisions[divId];
+        const holdingProtected = getDivisionHoldingMemberIds(preSimState, divId);
         simulated = calibrateDivisionResultsMathematically(
           interf.results,
           d,
@@ -1270,13 +1376,13 @@ export function startApuracaoPhase(state: GameState): GameState {
   }
 
   return {
-    ...afterSync,
+    ...preSimState,
     phase: 'apuracao',
     schools: workingSchools,
-    patrons: Object.keys(workingPatrons).length > 0 ? workingPatrons : afterSync.patrons,
+    patrons: Object.keys(workingPatrons).length > 0 ? workingPatrons : preSimState.patrons,
     patronIncidents: addedPatronIncidents.slice(0, 40),
     currentResults,
-    news: patronNews.length > 0 ? [...patronNews, ...afterSync.news].slice(0, 60) : afterSync.news,
+    news: patronNews.length > 0 ? [...patronNews, ...preSimState.news].slice(0, 60) : preSimState.news,
     lastSavedAt: new Date().toISOString(),
   };
 }
@@ -1324,12 +1430,42 @@ function buildDivisionHistoryEntry(
       .map((r) => r.schoolId),
     relegatedIds: results.filter((r) => r.status === 'relegated').map((r) => r.schoolId),
     standings: results.map((r) => {
-      const carnPro = Object.values(state.professionals).find(
-        (p) => p.schoolId === r.schoolId && p.role === 'carnavalesco'
-      );
+      const sch = schools[r.schoolId];
+      const schoolPros = Object.values(state.professionals).filter((p) => p.schoolId === r.schoolId);
+      const segments: Partial<Record<StaffRole, string>> = {};
+      for (const pro of schoolPros) {
+        segments[pro.role] = pro.name;
+      }
+      const carnPro = schoolPros.find((p) => p.role === 'carnavalesco');
+
+      const gabaritoQuesitos: typeof ALL_QUESITOS = [];
+      let weakestQuesito: { quesitoId: (typeof ALL_QUESITOS)[number]; lostTenths: number } | null = null;
+      for (const q of Object.values(r.quesitos ?? {})) {
+        const validCount = (q.scores ?? []).filter((s) => !s.discarded).length;
+        const maxPossible = validCount * 100;
+        if (maxPossible > 0) {
+          if (q.validSum >= maxPossible) {
+            gabaritoQuesitos.push(q.quesitoId);
+          } else {
+            const lost = maxPossible - q.validSum;
+            if (!weakestQuesito || lost > weakestQuesito.lostTenths) {
+              weakestQuesito = { quesitoId: q.quesitoId, lostTenths: lost };
+            }
+          }
+        }
+      }
+
+      const awardsWon = awards
+        .filter((a) => a.schoolId === r.schoolId)
+        .map((a) => a.quesitoId);
+
+      const incidents = (r.incidents ?? [])
+        .slice(0, 4)
+        .map((inc) => `${inc.title}${inc.description ? `: ${inc.description}` : ''}`);
+
       return {
         schoolId: r.schoolId,
-        schoolName: schools[r.schoolId]?.shortName ?? r.schoolId,
+        schoolName: sch?.shortName ?? r.schoolId,
         rank: r.rank,
         finalTotalTenths: r.finalTotalTenths,
         totalPenaltyTenths: r.totalPenaltyTenths,
@@ -1337,6 +1473,26 @@ function buildDivisionHistoryEntry(
         status: r.status,
         carnavalescoName: carnPro?.name,
         enredoTitle: r.enredoTitle,
+        paradeDetails: {
+          enredoCategory: sch?.preparation?.enredo?.category,
+          enredoSynopsis: sch?.preparation?.enredo?.synopsis?.slice(0, 260),
+          sambaComposers: r.sambaComposers || sch?.preparation?.samba?.composers,
+          sambaExcerpt: sch?.preparation?.samba?.excerpt?.slice(0, 180),
+          alegoriasProgress: sch?.preparation?.alegoriasProgress,
+          fantasiasProgress: sch?.preparation?.fantasiasProgress,
+          alegoriasPlanned: sch?.preparation?.alegoriasPlanned,
+          ensaiosCount: sch?.preparation?.ensaiosCount,
+          investimentoBarracao: sch?.preparation?.investimentoBarracao,
+          patrocinioRecebido: sch?.preparation?.patrocinioRecebido,
+          paradeNight: r.paradeNight,
+          paradeSlot: r.paradeSlot,
+          segments,
+          gabaritoQuesitos,
+          weakestQuesito,
+          incidents,
+          tiebreakerDetail: r.tiebreakerDetail,
+          awardsWon,
+        },
       };
     }),
     awards,
@@ -1621,9 +1777,31 @@ export function finalizeSeasonToOffseason(state: GameState): GameState {
   // para TODOS os carnavalescos (jogador e IA) ANTES das demissões/renovações pós-apuração
   offseasonState = recordAllCarnavalescosSeasonHistory(offseasonState);
 
+  // Valorização salarial e de reputação imediata pós-apuração:
+  // segmentos ficam mais caros conforme o resultado da escola (título, acesso, pódio) e notas no quesito
+  offseasonState = {
+    ...offseasonState,
+    professionals: updateProfessionalsReputationFromResults(
+      offseasonState.professionals,
+      offseasonState.divisions,
+      offseasonState.currentResults,
+      offseasonState.year,
+      offseasonState.schools,
+      getPriceIndex(offseasonState)
+    ),
+  };
+
   // Pós-apuração: carnavalescos da IA recebem propostas de renovação (ou encerramento de ciclo)
   // com base no resultado geral da escola ou nas notas de Enredo/Alegorias/Fantasias
   offseasonState = processPostApuracaoAiCarnavalescoRenewals(offseasonState);
+
+  // Pós-apuração: TODOS os demais segmentos (Intérprete, Mestre de Bateria, Casal MS/PB, Coreógrafo,
+  // Diretor de Carnaval) e reposições de vagas abertas (incluindo Carnavalesco) reagem imediatamente
+  // às notas exatas dos quesitos e à colocação na apuração!
+  offseasonState = processPostApuracaoAiSegmentChanges(offseasonState);
+
+  // Pós-apuração: Academias comunitárias MS/PB da IA avaliam promoção da prata da casa e olheiros rivais
+  offseasonState = processPostApuracaoAiAcademyPromotions(offseasonState);
 
   return runMathematicalHomeostasis(offseasonState, 'post_apuracao').nextState;
 }
@@ -1637,6 +1815,7 @@ export function advanceToNextSeason(state: GameState): GameState {
   const schools: Record<string, School> = structuredClone(state.schools);
   const divisions: Record<DivisionId, Division> = structuredClone(state.divisions);
   const relegatedSet = new Set<string>();
+  const relegatedFromDivMap = new Map<string, DivisionId>();
   const movementNews: MarketNewsItem[] = [];
   const changeEvents: SchoolChangeEvent[] = [];
   const allPromotedAdaptations: Array<{
@@ -1673,10 +1852,14 @@ export function advanceToNextSeason(state: GameState): GameState {
       const upperId = i > 0 ? order[i - 1] : null;
       const lowerId = i < order.length - 1 ? order[i + 1] : null;
 
-      if (upperId && div.regulation.promotionCount > 0) {
-        const toPromote = results.slice(0, Math.min(div.regulation.promotionCount, results.length));
+      const promotedInThisDiv = new Set<string>();
+      const maxRegularPromoForDiv = results.length <= 12 ? 1 : div.regulation.promotionCount;
+      const effectivePromoCount = Math.min(div.regulation.promotionCount, maxRegularPromoForDiv);
+      if (upperId && effectivePromoCount > 0) {
+        const toPromote = results.slice(0, Math.min(effectivePromoCount, results.length));
         for (let idx = 0; idx < toPromote.length; idx++) {
           const r = toPromote[idx];
+          promotedInThisDiv.add(r.schoolId);
           moves.push({
             schoolId: r.schoolId,
             fromDiv: divId,
@@ -1694,11 +1877,18 @@ export function advanceToNextSeason(state: GameState): GameState {
       ) {
         const incomingFromLower = divisions[lowerId]?.regulation.promotionCount ?? 0;
         const verifiedSpec = computeCompensatoryRelegationSpec(div, results.length, incomingFromLower);
-        const effectiveRelCount = Math.max(div.regulation.relegationCount, verifiedSpec.effectiveRel);
+        const rawEffectiveRel = Math.max(div.regulation.relegationCount, verifiedSpec.effectiveRel);
+        // Regra oficial: divisões com <= 12 escolas rebaixam sempre 1 (exceto redução explícita votada pelo grupo)
+        const effectiveRelCount =
+          results.length <= 12 && div.regulation.compensatoryReason !== 'group_reduction'
+            ? Math.min(1, rawEffectiveRel)
+            : rawEffectiveRel;
         const count = Math.min(effectiveRelCount, Math.max(0, results.length - 1));
         if (count > 0) {
           const holdingProtected = getDivisionHoldingMemberIds(state, divId);
-          const eligibleToDrop = results.filter((r) => !holdingProtected.has(r.schoolId));
+          const eligibleToDrop = results.filter(
+            (r) => !holdingProtected.has(r.schoolId) && !promotedInThisDiv.has(r.schoolId)
+          );
           const toRelegate = eligibleToDrop.slice(Math.max(0, eligibleToDrop.length - count));
           const relegatedNames: string[] = [];
           for (const r of toRelegate) {
@@ -1710,6 +1900,7 @@ export function advanceToNextSeason(state: GameState): GameState {
               sourceRank: r.rank,
             });
             relegatedSet.add(r.schoolId);
+            relegatedFromDivMap.set(r.schoolId, divId);
             if (schools[r.schoolId]) {
               relegatedNames.push(schools[r.schoolId].shortName);
             }
@@ -1823,9 +2014,14 @@ export function advanceToNextSeason(state: GameState): GameState {
       }
     };
 
+    // Rastreia rigorosamente todas as escolas que já mudaram de divisão nesta temporada:
+    // NENHUMA escola pode subir (ou cair) duas divisões no mesmo Carnaval (ex: campeã da 3ª indo direto para a 1ª)!
+    const movedThisSeasonSet = new Set<string>();
+
     for (const m of moves) {
       const sc = schools[m.schoolId];
       if (sc) {
+        movedThisSeasonSet.add(sc.id);
         sc.divisionId = m.toDiv;
         sc.lastSeasonMovement = m.reason === 'up' ? 'promoted' : 'relegated';
         // Preserva o ranking exato (1º, 2º, 3º...) do grupo de origem para a regra oficial de aberturas multi-noites
@@ -1855,7 +2051,8 @@ export function advanceToNextSeason(state: GameState): GameState {
     }
 
     // 2. Se faltarem escolas para atingir targetSchoolCount (ex.: expansão votada pela liga),
-    //    sobe do grupo inferior a quantidade exata necessária respeitando rigorosamente a ordem de classificação!
+    //    sobe do grupo imediatamente inferior a quantidade exata necessária respeitando rigorosamente
+    //    a ordem de classificação APENAS de escolas que efetivamente disputaram aquele grupo inferior na temporada!
     //    IMPORTANTE: se o déficit temporário de um grupo inferior ocorreu APENAS porque o grupo acima
     //    aprovou virada de mesa neste ano, preserva essas vagas reservadas para receber o rebaixamento
     //    compensatório no Carnaval seguinte — assim toda a pirâmide volta ao padrão exato sem efeito dominó!
@@ -1887,17 +2084,34 @@ export function advanceToNextSeason(state: GameState): GameState {
         const lowerRankMap = new Map<string, number>();
         lowerResults.forEach((r, idx) => lowerRankMap.set(r.schoolId, idx + 1));
 
+        // Somente escolas que permaneceram em lowerId (sem ter subido de um grupo ainda mais baixo ou caído do de cima)
+        // e que efetivamente competiram em lowerId na temporada encerrada podem subir por expansão.
         const lowerSchools = Object.values(schools)
-          .filter((s) => s.divisionId === lowerId && !relegatedSet.has(s.id))
+          .filter(
+            (s) =>
+              s.divisionId === lowerId &&
+              !relegatedSet.has(s.id) &&
+              !movedThisSeasonSet.has(s.id) &&
+              (lowerRankMap.size === 0 || lowerRankMap.has(s.id))
+          )
           .sort(
             (a, b) =>
               (lowerRankMap.get(a.id) ?? a.lastRank) - (lowerRankMap.get(b.id) ?? b.lastRank)
           );
 
-        const maxCanPromote = Math.max(0, lowerSchools.length - 2);
+        // Regra oficial: grupo inferior com <= 12 participantes na temporada encerrada promove NO MÁXIMO 1 escola no total
+        const alreadyPromotedFromLower = moves.filter(
+          (m) => m.fromDiv === lowerId && m.reason === 'up'
+        ).length;
+        const lowerSeasonalPromoCap =
+          lowerResults.length > 0 && lowerResults.length <= 12
+            ? Math.max(0, 1 - alreadyPromotedFromLower)
+            : Math.max(0, lowerSchools.length - 2);
+        const maxCanPromote = Math.min(Math.max(0, lowerSchools.length - 2), lowerSeasonalPromoCap);
         for (let k = 0; k < Math.min(need, maxCanPromote); k++) {
           const promotedSchool = lowerSchools[k];
           const exactRank = lowerRankMap.get(promotedSchool.id) ?? promotedSchool.lastRank;
+          movedThisSeasonSet.add(promotedSchool.id);
           promotedSchool.divisionId = divId;
           promotedSchool.lastSeasonMovement = 'promoted';
           promotedSchool.lastRank = exactRank;
@@ -2044,7 +2258,8 @@ export function advanceToNextSeason(state: GameState): GameState {
     const isGiantFiasco =
       s.prestige >= 78 && s.lastRank >= Math.max(6, divCount - 2) && !relegatedSet.has(s.id);
     const hasSevereCrisis = Boolean(s.financialCrisis && !s.financialCrisis.settled);
-    const impeachmentChance = relegatedSet.has(s.id)
+    const boardFx = computeSchoolBoardEffects(s);
+    const baseImpeach = relegatedSet.has(s.id)
       ? 0.68
       : isGiantFiasco && hasSevereCrisis
         ? 0.56
@@ -2053,6 +2268,12 @@ export function advanceToNextSeason(state: GameState): GameState {
           : hasSevereCrisis && s.lastRank >= Math.ceil(divCount * 0.65)
             ? 0.38
             : 0;
+    const impeachmentChance =
+      baseImpeach > 0
+        ? Math.max(0.05, Math.min(0.95, baseImpeach + boardFx.impeachmentRiskDelta))
+        : boardFx.impeachmentRiskDelta >= 0.14 && s.lastRank >= Math.ceil(divCount * 0.7)
+          ? Math.min(0.32, boardFx.impeachmentRiskDelta)
+          : 0;
 
     if (impeachmentChance > 0 && Math.random() < impeachmentChance) {
       let nextPres = pickNewCpuPresident(s.id, nextYear, oldPres);
@@ -2101,7 +2322,7 @@ export function advanceToNextSeason(state: GameState): GameState {
       }
     } else if (state.year >= termEnd) {
       const goodResult = s.lastRank <= Math.ceil(divCount * 0.45);
-      const reelectChance =
+      const rawReelectChance =
         s.lastRank === 1
           ? 0.90
           : s.lastSeasonMovement === 'promoted'
@@ -2111,6 +2332,10 @@ export function advanceToNextSeason(state: GameState): GameState {
               : goodResult
                 ? 0.58
                 : 0.26;
+      const reelectChance = Math.max(
+        0.08,
+        Math.min(0.96, rawReelectChance - boardFx.impeachmentRiskDelta * 0.7)
+      );
       if (Math.random() < reelectChance) {
         s.presidentTermStartYear = nextYear;
         s.presidentTermEndYear = nextYear + 2;
@@ -2182,6 +2407,22 @@ export function advanceToNextSeason(state: GameState): GameState {
     }
   }
 
+  // 2c-bis. Dinâmica viva e competitiva dos órgãos internos (Vice-Presidência, Direção Executiva, Conselho e Secretaria)
+  const boardEvolution = evolveAllSchoolInternalBoards({
+    schools,
+    divisions,
+    resultsByDiv: state.currentResults,
+    newPresidentSchoolIds,
+    relegatedSet,
+    playerSchoolId: state.directorMode ? null : state.playerSchoolId,
+    playerRole: state.playerRole,
+    year: state.year,
+    nextYear,
+  });
+  if (boardEvolution.news.length > 0) {
+    movementNews.push(...boardEvolution.news);
+  }
+
   // Snapshot do elenco anterior por escola para registrar toda a dança das cadeiras
   const prevStaffMap = new Map<string, Partial<Record<StaffRole, { id: string; name: string }>>>();
   for (const pro of Object.values(state.professionals)) {
@@ -2194,6 +2435,33 @@ export function advanceToNextSeason(state: GameState): GameState {
   // 2b. Virada anual da inflação flutuante (sobe e desce conforme ciclo econômico)
   const econRoll = rolloverAnnualInflation(state, nextYear);
   const nextEconomy = econRoll.nextState.economy!;
+
+  // 2c. REFORÇO FINANCEIRO DE ESCOLAS GRANDES E OPERAÇÃO RETORNO DE REBAIXADAS (ANTES DO MERCADO!)
+  // Garante que escolas grandes entrem capitalizadas para contratar os melhores segmentos e
+  // escolas rebaixadas relevantes mobilizem caixa proporcional à sua relevância para tentar voltar.
+  const reinforceRoll = runAiFinancialReinforcementAndComebackAI(
+    schools,
+    divisions,
+    state.professionals,
+    state.councils,
+    nextYear,
+    state.directorMode ? null : state.playerSchoolId,
+    relegatedFromDivMap,
+    nextEconomy
+  );
+  for (const [sid, updatedSchool] of Object.entries(reinforceRoll.schools)) {
+    schools[sid] = updatedSchool;
+  }
+
+  // Garante que a valorização pós-apuração já esteja refletida antes das negociações de entressafra
+  const preMarketPros = updateProfessionalsReputationFromResults(
+    state.professionals,
+    divisions,
+    state.currentResults,
+    state.year,
+    schools,
+    nextEconomy.priceIndex
+  );
 
   // 3. IA do Mercado (no modo Carnavalesco, o presidente CPU contrata os demais segmentos)
   const isCarnavalescoMode = state.playerRole === 'carnavalesco';
@@ -2215,7 +2483,7 @@ export function advanceToNextSeason(state: GameState): GameState {
     nextYear,
     schools,
     divisions,
-    state.professionals,
+    preMarketPros,
     relegatedSet,
     isCarnavalescoMode ? null : state.playerSchoolId,
     isCarnavalescoMode ? (state.carnavalescoCareer?.proId ?? 'pro_player_carnavalesco') : null,
@@ -2336,21 +2604,40 @@ export function advanceToNextSeason(state: GameState): GameState {
     }
   }
 
-  // 4. Arquiva e elimina os enredos antigos da temporada encerrada, recalcula orçamentos e zera preparação
+  // 4. Arquiva e elimina permanentemente os títulos usados + rotaciona os eixos temáticos da temporada encerrada
   const nextRetiredEnredoTitles = buildNextRetiredEnredoTitles(
     state.retiredEnredoTitles,
     state.schools
   );
+  const nextRetiredSubjectKeys = buildNextRetiredSubjectKeys(
+    state.retiredSubjectKeys,
+    state.schools
+  );
   for (const s of Object.values(schools)) {
     const div = divisions[s.divisionId];
-    const prestigeBonus = 0.85 + (s.prestige / 100) * 0.38;
-    const newRevenue = Math.round((div.baseBudget * prestigeBonus) / 10000) * 10000;
+    const boardRevenueFx = computeSchoolBoardEffects(s);
+    const prestigeBonus = (0.85 + (s.prestige / 100) * 0.38) * boardRevenueFx.revenueSponsorMult;
+    const baseNewRevenue = Math.round((div.baseBudget * prestigeBonus) / 10000) * 10000;
+    const isBigFinancial =
+      s.prestige >= 78 || s.historicalTitles >= 3 || (div.tier === 1 && s.prestige >= 74);
+    const comebackWarChest = s.relegationComebackPlan?.warChestInjected ?? 0;
+    const newRevenue = Math.max(
+      baseNewRevenue,
+      isBigFinancial || comebackWarChest > 0
+        ? Math.round((baseNewRevenue + comebackWarChest * 0.42) / 10000) * 10000
+        : baseNewRevenue
+    );
     const payroll = getSchoolPayroll(s.id, updatedPros);
-    // Pequeno saldo remanescente (até 20% da receita)
-    const carryOver = Math.max(-newRevenue * 0.15, Math.min(newRevenue * 0.2, s.budget * 0.25));
+    // Preserva reforço financeiro de escolas grandes e caixa de Operação Retorno para a temporada inteira
+    const maxCarryPct = isBigFinancial ? 0.46 : comebackWarChest > 0 ? 0.42 : 0.2;
+    const carryShare = isBigFinancial || comebackWarChest > 0 ? 0.45 : 0.25;
+    const carryOver = Math.max(
+      -newRevenue * 0.15,
+      Math.min(newRevenue * maxCarryPct, s.budget * carryShare)
+    );
 
     s.annualRevenue = newRevenue;
-    s.budget = Math.round(newRevenue + carryOver - payroll);
+    s.budget = Math.round(newRevenue + carryOver + comebackWarChest * 0.55 - payroll);
     s.financialCrisis = null;
     s.preparation = {
       enredo: null,
@@ -2378,15 +2665,18 @@ export function advanceToNextSeason(state: GameState): GameState {
     false,
     nextRetiredEnredoTitles,
     updatedPros,
-    getPriceIndex(state)
+    getPriceIndex(state),
+    nextRetiredSubjectKeys
   );
 
-  // 6b. Atualiza reputação dinâmica de mercado dos segmentos conforme resultados do ano
+  // 6b. Consolida hierarquia salarial por renome e reputação pós-mercado (idempotente para o ano já valorizado)
   const repUpdatedPros = updateProfessionalsReputationFromResults(
     updatedPros,
     divisions,
     state.currentResults,
-    state.year
+    state.year,
+    readySchools,
+    nextEconomy.priceIndex
   );
 
   // 6c. Registra currículo do jogador no Modo Carnavalesco
@@ -2472,6 +2762,8 @@ export function advanceToNextSeason(state: GameState): GameState {
     };
   }
 
+  const { nextHistory: nextYoutubeHistory } = archiveYoutubeRankingsForNextSeason(state);
+
   let nextBaseState: GameState = {
     ...state,
     year: nextYear,
@@ -2496,6 +2788,10 @@ export function advanceToNextSeason(state: GameState): GameState {
     apuracaoCompleted: {},
     enredoPoolSeed: 0,
     retiredEnredoTitles: nextRetiredEnredoTitles,
+    retiredSubjectKeys: nextRetiredSubjectKeys,
+    youtubeSambaRankings: {},
+    youtubeNationalTop10: [],
+    youtubeSambaHistory: nextYoutubeHistory,
     appeals: pruneLeagueAppeals(state.appeals, nextYear, 1, 'preparation'),
     pressStatements: prunePressStatements(state.pressStatements, nextYear, 1, 'preparation'),
     pendingRegulationProposals: [],
@@ -2509,6 +2805,7 @@ export function advanceToNextSeason(state: GameState): GameState {
       ...econRoll.news,
       ...movementNews,
       ...patronRoll.news,
+      ...reinforceRoll.news,
       ...financeRoll.news,
       ...marketNews,
       ...state.news,
@@ -2584,7 +2881,23 @@ export function advanceToNextSeason(state: GameState): GameState {
   // 9. Transições de carreira da IA (carnavalescos eleitos presidentes / ex-presidentes convidados para carnavalesco)
   nextBaseState = runAiCareerCrossovers(nextBaseState);
 
+  // 9b. Virada anual ativa e competitiva das Academias Comunitárias MS/PB e do Dossiê da Nova Geração de Carnavalescos
+  nextBaseState = rolloverMspbAcademiesForNextSeason(nextBaseState, nextYear);
+  nextBaseState = rolloverCarnavalescoGenerationForNextSeason(nextBaseState, nextYear);
+
+  // 9c. Consolida hierarquia salarial por renome em todo o elenco (inclusive pratas da casa recém-promovidos)
+  const finalNormalizedPros: Record<string, Professional> = {};
+  for (const [pid, pro] of Object.entries(nextBaseState.professionals)) {
+    finalNormalizedPros[pid] = {
+      ...pro,
+      salary: normalizeSalaryByRenown(pro, pro.salary, nextEconomy.priceIndex),
+    };
+  }
+  nextBaseState = { ...nextBaseState, professionals: finalNormalizedPros };
+
   // 10. Revisões periódicas de vagas, decisão do carnavalesco e Super Sistema Matemático de Autocorreção
   const finalized = syncAllSchoolsAlegoriasByCarnavalesco(runPeriodicGroupSizeReviews(nextBaseState));
-  return syncPlayerCarnavalescoOwnership(runMathematicalHomeostasis(finalized, 'seasonal').nextState);
+  return ensureCarnavalescoHistoriesState(
+    syncPlayerCarnavalescoOwnership(runMathematicalHomeostasis(finalized, 'seasonal').nextState)
+  );
 }

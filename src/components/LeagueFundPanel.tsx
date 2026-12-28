@@ -557,7 +557,7 @@ export function LeagueFundPanel({
               {alreadySubmittedRegThisSeason
                 ? 'Proposta já submetida'
                 : !regEligibility.canEditAccessRelegation
-                  ? 'Travado (< 14 escolas)'
+                  ? 'Fixo em 1 (≤ 12 escolas)'
                   : !canProposeAccessRel
                     ? `Somente ${division.shortName} propõe`
                     : 'Propor na Plenária'}

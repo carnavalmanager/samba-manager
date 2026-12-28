@@ -14,7 +14,9 @@ import {
 } from '../types/carnaval';
 import {
   collectGlobalUsedEnredoKeys,
+  collectGlobalUsedSubjectKeys,
   generateSambaCandidates,
+  getDivisionEnredoCategoryCounts,
   normalizeEnredoTitleKey,
   pickUniqueCpuEnredo,
 } from '../data/enredos';
@@ -324,6 +326,10 @@ export function runMonthlyBinaryAiTick(state: GameState, monthIndex: number): Ga
     updatedSchools,
     nextState.retiredEnredoTitles
   );
+  const subjectCtx = collectGlobalUsedSubjectKeys(
+    updatedSchools,
+    nextState.retiredSubjectKeys
+  );
 
   // Indexa OVR de intérprete e mestre de bateria por escola para disputas realistas de samba da IA
   const staffBySchool = new Map<string, { interprete: number; bateria: number; carnavalesco: number }>();
@@ -378,12 +384,19 @@ export function runMonthlyBinaryAiTick(state: GameState, monthIndex: number): Ga
       if (prep.enredo?.title) {
         newlyRetiredKeys.push(prep.enredo.title);
       }
+      const divInfo = getDivisionEnredoCategoryCounts(updatedSchools, s.divisionId, s.id);
       const freshEnredo = pickUniqueCpuEnredo(
         s,
         nextState.year,
         i + monthIndex * 31,
         usedGlobalEnredoKeys,
-        div.tier
+        div.tier,
+        {
+          activeSubjectKeys: subjectCtx.activeThisSeason,
+          retiredSubjectKeys: subjectCtx.recentRetired,
+          divisionCategoryCounts: divInfo.counts,
+          divisionSize: divInfo.divisionSize,
+        }
       );
       const freshSambas = generateSambaCandidates(
         s.id,
@@ -536,7 +549,7 @@ export function runMonthlyBinaryAiTick(state: GameState, monthIndex: number): Ga
             ...newlyRetiredKeys.map((t) => normalizeEnredoTitleKey(t)).filter(Boolean),
             ...(nextState.retiredEnredoTitles ?? []),
           ])
-        ).slice(0, 750)
+        ).slice(0, 15_000)
       : nextState.retiredEnredoTitles;
   nextState = {
     ...nextState,

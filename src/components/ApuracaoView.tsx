@@ -289,7 +289,7 @@ export function ApuracaoView({
   const heroImg = city === 'RJ' ? SAPUCAI_IMG : ANHEMBI_IMG;
 
   const isTopTier = division.tier === 1;
-  const isBottomTier = division.tier === (city === 'RJ' ? 5 : 7);
+  const isBottomTier = division.tier === (city === 'RJ' ? 5 : 8);
   const promCount = isTopTier ? 0 : Math.min(reg.promotionCount, numSchools);
   const relCount = reg.viradaDeMesaActive
     ? 0
@@ -500,9 +500,9 @@ export function ApuracaoView({
                       </span>{' '}
                       pontos!
                     </p>
-                    {liveStandings[0]?.isTied && (
+                    {liveStandings[0]?.tiebreakerUsed && (
                       <p className="mt-1 text-xs text-amber-300">
-                        Título dividido por empate absoluto em todos os critérios.
+                        Título definido no desempate: {liveStandings[0].tiebreakerUsed}.
                       </p>
                     )}
                   </div>

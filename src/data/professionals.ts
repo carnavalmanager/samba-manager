@@ -13,6 +13,10 @@ import {
   StaffRole,
 } from '../types/carnaval';
 import { INITIAL_DIVISIONS } from './leagues';
+import {
+  LOWER_DIVISION_REAL_FREE_AGENTS,
+  LOWER_DIVISION_REAL_ROSTERS,
+} from './lowerDivisionProfessionals';
 
 interface NotableSeed {
   id: string;
@@ -1998,9 +2002,18 @@ export function calculateBaseSalary(overall: number, role: StaffRole): number {
     diretor_carnaval: 1.1,
   };
 
-  // Exponential curve so elite Grupo Especial stars fit 12M budget while Bairros fit 110k budget
+  // Curva exponencial + prêmio de grife para segmentos renomados (OVR 82+ sempre no topo da tabela salarial)
   const normalized = Math.max(0, (overall - 38) / 61);
-  const raw = 6000 + Math.pow(normalized, 3.35) * 620000;
+  let raw = 6000 + Math.pow(normalized, 3.35) * 620000;
+  if (overall >= 92) {
+    raw *= 1.38 + (overall - 92) * 0.045;
+  } else if (overall >= 88) {
+    raw *= 1.24 + (overall - 88) * 0.035;
+  } else if (overall >= 84) {
+    raw *= 1.12 + (overall - 84) * 0.03;
+  } else if (overall >= 80) {
+    raw *= 1.04 + (overall - 80) * 0.02;
+  }
   return Math.round((raw * roleMultiplier[role]) / 1000) * 1000;
 }
 
@@ -2213,7 +2226,60 @@ export function buildInitialProfessionals(schools: Record<string, School>): Reco
     };
   }
 
-  // 2. Fill remaining staff slots for every single school across all 12 divisions
+  // 1c. Elencos completos com nomes reais para todas as escolas das últimas divisões (RJ Bronze/Avaliação & SP Bairros 2/3/Avaliação)
+  for (const roster of LOWER_DIVISION_REAL_ROSTERS) {
+    const school = schools[roster.schoolId];
+    if (!school) continue;
+    const div = INITIAL_DIVISIONS[school.divisionId];
+    for (const role of ALL_STAFF_ROLES) {
+      const slotKey = `${school.id}:${role}`;
+      if (filledSlots.has(slotKey)) continue;
+      const entry = roster.segments[role];
+      if (!entry) continue;
+      const id = `real_ld_${school.id}_${role}`;
+      const h = simpleHash(id);
+      const ovr = Math.max(42, Math.min(82, Math.round(roster.baseOvr + (entry.ovrOffset ?? 0))));
+      filledSlots.add(slotKey);
+      pros[id] = {
+        id,
+        name: entry.name,
+        role,
+        cityOrigin: roster.city,
+        overall: ovr,
+        reputation: Math.max(38, Math.min(84, ovr + ((h % 5) - 2))),
+        age: entry.age,
+        salary: calculateBaseSalary(ovr, role),
+        contractYears: 1 + (h % 3),
+        schoolId: school.id,
+        affinitySchoolIds: h % 2 === 0 ? [school.id] : [],
+        bio: `Profissional real atuante na ${school.shortName} (${div?.shortName ?? school.divisionId} · ${roster.city}).`,
+        attributes: buildAttributesForRole(role, ovr, h),
+      };
+    }
+  }
+
+  // 1d. Agentes livres reais adicionais para divisões de acesso, bairros e avaliação
+  for (const fa of LOWER_DIVISION_REAL_FREE_AGENTS) {
+    if (pros[fa.id]) continue;
+    const h = simpleHash(fa.id);
+    pros[fa.id] = {
+      id: fa.id,
+      name: fa.name,
+      role: fa.role,
+      cityOrigin: fa.city,
+      overall: fa.overall,
+      reputation: Math.max(36, Math.min(82, fa.overall + ((h % 5) - 2))),
+      age: fa.age,
+      salary: calculateBaseSalary(fa.overall, fa.role),
+      contractYears: 0,
+      schoolId: null,
+      affinitySchoolIds: [],
+      bio: `Profissional real disponível no mercado do Carnaval de ${fa.city === 'RJ' ? 'Rio de Janeiro' : 'São Paulo'}.`,
+      attributes: buildAttributesForRole(fa.role, fa.overall, h),
+    };
+  }
+
+  // 2. Fill remaining staff slots for every single school across all divisions
   for (const school of Object.values(schools)) {
     const div = INITIAL_DIVISIONS[school.divisionId];
     for (const role of ALL_STAFF_ROLES) {

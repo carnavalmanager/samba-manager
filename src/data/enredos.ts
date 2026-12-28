@@ -4,6 +4,13 @@
  */
 
 import { EnredoCategory, EnredoOption, SambaCandidate, School } from '../types/carnaval';
+import {
+  DISTINCT_ENREDO_SUBTYPES,
+  MEGA_ENREDO_GRAMMAR,
+  TOTAL_CORE_SUBJECTS,
+} from './enredoMegaGrammar';
+
+export { DISTINCT_ENREDO_SUBTYPES, TOTAL_CORE_SUBJECTS };
 
 export const ENREDO_CATALOG: EnredoOption[] = [
   {
@@ -719,518 +726,37 @@ export function buildFullEnredoBank(): EnredoOption[] {
 
 const FULL_ENREDO_BANK = buildFullEnredoBank();
 
-interface DynamicSubject {
-  title: string;
-  focus: string;
-}
-
-interface CategoryGrammar {
-  openers: string[];
-  subjects: DynamicSubject[];
-  modifiers: string[];
-  tags: string[];
-  lenses: string[];
-}
-
-const ENREDO_GRAMMAR: Record<EnredoCategory, CategoryGrammar> = {
-  afro: {
-    openers: [
-      'Axé e Coroa:',
-      'Tambor de Ouro:',
-      'Alvorada de Aruanda:',
-      'Sob o Manto do Sagrado:',
-      'Ecos da Diáspora:',
-      'No Compasso do Atabaque:',
-      'Salve a Ancestralidade:',
-      'Caminhos do Ori:',
-      'Chama de Kilombo:',
-      'Gira de Luz:',
-      'Herança de Ebó e Poesia:',
-      'Realeza Negra:',
-      'Vozes do Atlântico:',
-      'Ouro de Ofá e Espada:',
-      'Bênção das Águas:',
-      'Toque de Ilu e Agogô:',
-      'Raízes do Baobá:',
-      'Cortejo de Obá:',
-    ],
-    subjects: [
-      { title: 'Os Reinos do Ouro e do Marfim', focus: 'a grandeza civilizatória de Mali, Songhai, Daomé e Benin antes da travessia atlântica' },
-      { title: 'As Yabás das Águas e dos Ventos', focus: 'a força feminina de Oxum, Iemanjá, Iansã, Nanã e Ewá na proteção das comunidades' },
-      { title: 'Os Guardiões da Encruzilhada', focus: 'a filosofia de Exu e Ogum como senhores dos caminhos, da palavra e do ferro' },
-      { title: 'As Tias Baianas da Pequena África', focus: 'os quintais de Ciata, Amélia e Sadata onde o samba ganhou roda, mesa e fé' },
-      { title: 'A Saga dos Mestres Griôs', focus: 'a transmissão oral de histórias, cantos e saberes preservados pelos mais velhos' },
-      { title: 'O Legado dos Quilombos do Brasil', focus: 'a organização, a agricultura e a resistência de Palmares, Acotirene e Teresa de Benguela' },
-      { title: 'As Folhas Sagradas de Ossain', focus: 'a botânica ancestral, as benzedeiras e o poder de cura das matas nos terreiros' },
-      { title: 'Os Filhos de Xangô e da Justiça', focus: 'o machado duplo, o fogo da sabedoria e o clamor por equidade no país' },
-      { title: 'O Brilho dos Maracatus de Baque Virado', focus: 'as nações pernambucanas, as calungas sagradas e os cortejos de coroação' },
-      { title: 'A Travessia das Sementes do Atlântico', focus: 'os temperos, grãos, quiabo, dendê e rituais culinários que formaram o paladar brasileiro' },
-      { title: 'As Rainhas Negras de Coroa e Espada', focus: 'Nzinga, Dandara, Aqualtune e Luísa Mahin como símbolos de liderança' },
-      { title: 'O Mistério das Máscaras Sagradas', focus: 'a estética escultórica banto e iorubá que revolucionou a arte mundial' },
-      { title: 'Os Tambores do Jongo e do Caxambu', focus: 'os pontos enigmáticos do Vale do Paraíba que deram cadência ao samba' },
-      { title: 'A Festa do Xirê na Avenida', focus: 'a roda litúrgica dos orixás traduzida em cores, coreografias e paradinhas' },
-      { title: 'As Irmandades de Nossa Senhora do Rosário', focus: 'os congados, moçambiques e caixas de alforria construídos pela fé negra' },
-      { title: 'O Voo da Pomba Branca de Oxalá', focus: 'um pedido coletivo de paz, renovação espiritual e tolerância religiosa' },
-      { title: 'A Beleza dos Turbantes e das Tranças', focus: 'os mapas de liberdade desenhados nos cabelos e a estética afro-brasileira' },
-      { title: 'Os Capoeiras da Ladeira e do Cais', focus: 'o berimbau, a mandinga e a resistência corporal nas ruas imperiais' },
-      { title: 'O Canto das Lavadeiras e Ganhadeiras', focus: 'as mulheres trabalhadoras que sustentaram famílias e compraram liberdades' },
-      { title: 'Os Ferreiros e Ourives de Aruanda', focus: 'a metalurgia sagrada que moldou ferramentas, adornos e instrumentos de percussão' },
-      { title: 'O Reino Encantado de Oxóssi Caçador', focus: 'a fartura da mata virgem, a flecha certeira e a fartura da mesa comunitária' },
-      { title: 'A Memória Viva do Cais do Valongo', focus: 'a ressignificação da dor em arte, música e orgulho de um povo inteiro' },
-    ],
-    modifiers: [
-      'da Costa da Mina à Passarela',
-      'no Espelho Dourado das Águas',
-      'entre Pedras, Cânticos e Alvoradas',
-      'no Chão Sagrado do Terreiro',
-      'sob o Céu Estrelado do Samba',
-      'do Morro ao Coração da Avenida',
-      'no Pulsar Eterno da Bateria',
-      'em Louvor aos Nossos Ancestrais',
-      'do Ventre da Mãe África ao Brasil',
-      'na Força do Canto da Comunidade',
-      'entre Fogo, Barro e Ouro',
-      'nas Marés de Fé e Liberdade',
-      'no Manto Branco da Esperança',
-      'do Cais do Porto à Apoteose',
-      'nos Segredos da Mata e do Rio',
-      'na Coroa da Nossa Tradição',
-    ],
-    tags: [
-      'Um Cortejo de Fé e Resistência',
-      'A Epopéia do Povo de Santo',
-      'O Brilho da Nossa Raiz',
-      'Cântico de Liberdade e Axé',
-      'Sinfonia de Couro e Prata',
-      'Memória que o Tempo Não Apaga',
-    ],
-    lenses: [
-      'A estética aposta em dourados envelhecidos, palha da costa, rendas e esculturas monumentais de inspiração africana.',
-      'Com narrativa poética e forte apelo de chão, o desfile transforma cada setor em um ato ritualístico de celebração.',
-      'A bateria assume papel central com bossas inspiradas em toques de ijexá, jongo, maculelê e barravento.',
-      'As alas de comunidade ganham protagonismo absoluto, valorizando a leitura direta e a emoção das arquibancadas.',
-      'Mistura rigor histórico-antropológico com acabamento luxuoso em tecidos naturais, metais e iluminação quente.',
-      'Construído em cores vibrantes e contrastes fortes, o projeto culmina numa apoteose branca de paz e comunhão.',
-    ],
-  },
-  historico: {
-    openers: [
-      'Crônicas do Tempo:',
-      'Ecos da História:',
-      'Memória em Festa:',
-      'Impérios e Sonhos:',
-      'Páginas de Ouro:',
-      'Brasil Profundo:',
-      'Nos Trilhos do Passado:',
-      'Entre Mapas e Lendas:',
-      'Sinfonia de Uma Era:',
-      'Caminhos da Nação:',
-      'O Livro Aberto:',
-      'Retratos do Século:',
-      'Horizontes Antigos:',
-      'Ventos da Revolução:',
-      'Sob o Sol do Império:',
-      'Do Barroco ao Moderno:',
-      'Aventura e Destino:',
-      'Cartas de Um País:',
-    ],
-    subjects: [
-      { title: 'As Estradas Reais do Ouro e do Café', focus: 'as trilhas de tropeiros, vilas coloniais e riquezas que costuraram o interior brasileiro' },
-      { title: 'Os Portos que Moldaram a Nação', focus: 'o encontro de marinheiros, imigrantes, estivadores e culturas nos grandes ancoradouros' },
-      { title: 'A Era de Ouro do Rádio Brasileiro', focus: 'as radionovelas, auditórios lotados e cantoras que embalaram o país inteiro' },
-      { title: 'As Revoltas Populares do Brasil', focus: 'Cabanagem, Balaiada, Sabinada, Malês e Canudos contados pela ótica do povo' },
-      { title: 'Os Grandes Teatros e Salões da Belle Époque', focus: 'as revistas musicais, cafés literários e a boemia que misturou erudição e maxixe' },
-      { title: 'As Bibliotecas e Saberes da Antiguidade', focus: 'Alexandria, Timbuktu e Córdoba como faróis do conhecimento humano' },
-      { title: 'A Saga das Ferrovias e dos Maquinistas', focus: 'as maria-fumaças, estações de ferro e cidades nascidas ao redor dos trilhos' },
-      { title: 'Os Nômades da Rota da Seda', focus: 'o comércio de especiarias, porcelanas, astronomia e lendas entre Oriente e Ocidente' },
-      { title: 'A Invenção do Cinema e da Chanchada', focus: 'os estúdios da Atlântida e Vera Cruz e o humor popular nas telas brasileiras' },
-      { title: 'Os Povos Originários de Pindorama', focus: 'as civilizações marajoaras, tupinambás e amazônicas muito antes de 1500' },
-      { title: 'As Expedições Científicas pelos Rios', focus: 'naturalistas, desenhistas e guias indígenas mapeando a fauna e flora do continente' },
-      { title: 'A Epopeia dos Imigrantes na Cidade Grande', focus: 'cortiços, fábricas, padarias e sotaques que redesenharam o Rio e São Paulo' },
-      { title: 'O Barroco Mineiro em Ouro e Pedra-Sabão', focus: 'Aleijadinho, Mestre Ataíde, anjos mestiços e igrejas erguidas nas montanhas' },
-      { title: 'A História das Moedas, Feiras e Mercados', focus: 'do escambo às grandes feiras livres onde pulsa a economia e a conversa popular' },
-      { title: 'Os Pioneiros da Aviação e do Sonho de Voar', focus: 'de Ícaro e Bartolomeu de Gusmão ao 14-Bis de Santos Dumont em Paris' },
-      { title: 'A Revolução dos Tipos e da Imprensa Livre', focus: 'jornais abolicionistas, tipografias clandestinas e folhetins que mudaram a história' },
-      { title: 'Os Faróis e Navegadores do Atlântico Sul', focus: 'cartógrafos, tempestades, astrolábios e os segredos guardados no fundo do mar' },
-      { title: 'A Arquitetura dos Cortiços e Avenidas', focus: 'as reformas urbanas, o bota-abaixo e o nascimento dos subúrbios cariocas e paulistanos' },
-      { title: 'O Reinado dos Grandes Circos Itinerantes', focus: 'lonas coloridas, palhaços negros como Benjamim de Oliveira e o encantamento das praças' },
-      { title: 'As Universidades e Invenções que Mudaram o Mundo', focus: 'a roda, a bússola, a vacina, o telescópio e a eletricidade em festa alegórica' },
-      { title: 'A Memória das Grandes Lutas Abolicionistas', focus: 'Luís Gama, José do Patrocínio, Dragão do Mar e as redes secretas de liberdade' },
-      { title: 'O Esplendor das Civilizações Andinas', focus: 'Incas, Machu Picchu, o ouro do sol e os caminhos suspensos nas cordilheiras' },
-    ],
-    modifiers: [
-      'nas Páginas Vivas da Avenida',
-      'entre Mapas, Lendas e Saudade',
-      'da Colônia aos Dias de Hoje',
-      'em Busca de Um Novo Amanhã',
-      'do Sertão ao Litoral Brasileiro',
-      'sob as Luzes da Passarela',
-      'no Compasso da Memória Popular',
-      'entre Pedra, Ferro e Poesia',
-      'contados pelos Olhos do Povo',
-      'na Travessia dos Séculos',
-      'em Ouro, Sépia e Esplendor',
-      'do Interior à Capital do Samba',
-      'no Palco da História Nacional',
-      'entre Sonhos, Lutadores e Glórias',
-      'em Cada Dobrada do Tempo',
-      'na Apoteose da Lembrança',
-    ],
-    tags: [
-      'Um Romance Histórico em Samba',
-      'A História que Não Estava nos Livros',
-      'Cortejo de Épocas e Maravilhas',
-      'Crônica Épica na Passarela',
-      'O Retrato Vivo de Uma Era',
-      'Memória, Arte e Civilização',
-    ],
-    lenses: [
-      'Desfile de estética clássica e luxuosa, com carros em estilo livro aberto, gravuras antigas e volumetria teatral.',
-      'Releitura crítica e popular dos fatos históricos, dando rosto e voz aos personagens anônimos esquecidos.',
-      'A paleta evolui de tons sépia e bronze no abre-alas até uma explosão policromática nos setores contemporâneos.',
-      'Grande clareza de leitura de enredo, com fantasias ricas em simbologia e adereços de fácil identificação pelos jurados.',
-      'Une precisão documental à irreverência carnavalesca, equilibrando emoção, humor e grandiosidade plástica.',
-      'Alegorias com mecanismos móveis e efeitos cênicos recriam cenários de época em escala monumental.',
-    ],
-  },
-  homenagem: {
-    openers: [
-      'Tributo Imortal:',
-      'Salve o Mestre:',
-      'Poesia na Avenida:',
-      'Estrela Eterna:',
-      'Aplausos de Pé:',
-      'Coração em Festa:',
-      'Retrato em Samba:',
-      'Sob as Bênçãos de',
-      'O Gênio e a Folia:',
-      'Lembrança Viva:',
-      'No Altar do Samba:',
-      'Um Brinde a',
-      'Coroa de Louros:',
-      'Ecoa Tua Voz:',
-      'Luz que Não Se Apaga:',
-      'Da Quadra pro Mundo:',
-      'Homenagem em Ouro:',
-      'Obrigado, Mestre:',
-    ],
-    subjects: [
-      { title: 'Os Compositores da Madrugada', focus: 'os poetas de mesa de bar que eternizaram melodias em caixas de fósforo e guardanapos' },
-      { title: 'As Matriarcas da Velha Guarda', focus: 'as senhoras de ternura e firmeza que costuraram a história e o respeito do pavilhão' },
-      { title: 'Os Artesãos Anônimos do Barracão', focus: 'ferreiros, escultores, aderecistas, costureiras e pintores que fazem a mágica acontecer' },
-      { title: 'As Grandes Damas da Canção Brasileira', focus: 'as vozes femininas que levaram o samba, a bossa e a MPB aos palcos do planeta' },
-      { title: 'Os Mestres-Salas e Porta-Bandeiras Eternos', focus: 'o bailado nobre, o cortejo sagrado e a elegância de quem carrega a alma da escola' },
-      { title: 'Os Cronistas do Subúrbio e da Cidade', focus: 'escritores e jornalistas que transformaram o cotidiano do povo em literatura imortal' },
-      { title: 'Os Arquitetos do Sonho Carnavalesco', focus: 'os carnavalescos visionários que revolucionaram a plástica dos desfiles com ousadia' },
-      { title: 'As Estrelas Negras do Teatro e da TV', focus: 'atores e atrizes que romperam barreiras e abriram portas para novas gerações' },
-      { title: 'Os Ritmistas e Mestres de Bateria', focus: 'os comandantes do coração da escola, da paradinha lendária ao pulso de cada surdo' },
-      { title: 'Os Pintores e Escultores do Brasil Popular', focus: 'a arte naïf, a xilogravura e o modernismo que coloriram a identidade brasileira' },
-      { title: 'As Baianas que Giram o Mundo', focus: 'a saia rodada, o suor, a fé e o perfume de alfazema que abrem os caminhos da pista' },
-      { title: 'Os Ídolos da Bola e da Várzea', focus: 'a ginga dos campos de terra batida que fez do futebol brasileiro uma obra de arte' },
-      { title: 'Os Puxadores de Voz Trovejante', focus: 'os intérpretes que com um grito de guerra levantam cem mil pessoas na arquibancada' },
-      { title: 'Os Maestros e Chorões da Lapa e do Bexiga', focus: 'flautas, bandolins, sete cordas e cavaquinhos que deram sofisticação à nossa música' },
-      { title: 'Os Professores e Educadores do Amanhã', focus: 'quem transforma quadros-negros e livros em passaporte para a dignidade e o sonho' },
-      { title: 'Os Poetas do Cordel e da Cantoria', focus: 'repentistas, violeiros e xilogravadores que mantêm acesa a rima nordestina' },
-      { title: 'As Passistas de Pé Leve e Fogo no Salão', focus: 'a coreografia espontânea, a alegria e o virtuosismo do samba no pé' },
-      { title: 'Os Sambistas dos Bairros e Fundos de Quintal', focus: 'a roda de partido-alto, o tantã, o repique de mão e o abraço de domingo' },
-      { title: 'Os Humoristas que Fizeram o País Rir', focus: 'a inteligência, a sátira e a leveza de quem aliviou as dores do Brasil com riso' },
-      { title: 'As Parteiras, Mães e Avós do Povo', focus: 'as mãos que trazem vidas ao mundo e guardam as receitas de afeto de cada família' },
-      { title: 'Os Fotógrafos da Memória do Carnaval', focus: 'os olhares sensíveis que eternizaram lágrimas, títulos e abraços na dispersão' },
-      { title: 'Os Cientistas e Sanitaristas Brasileiros', focus: 'pesquisadores dedicados à saúde pública, vacinas e soberania científica do país' },
-    ],
-    modifiers: [
-      'no Abraço Emocionado da Avenida',
-      'com o Coração Batendo Mais Forte',
-      'sob Uma Chuva de Prata e Flores',
-      'no Palco Maior do Carnaval',
-      'do Fundo do Quintal à Eternidade',
-      'em Verso, Melodia e Gratidão',
-      'na Voz Apaixonada da Comunidade',
-      'entre Lágrimas de Alegria e Glória',
-      'no Ritmo Quente da Nossa Bateria',
-      'em Cada Nota do Nosso Samba',
-      'pra Sempre na Memória do Povo',
-      'como Farol das Novas Gerações',
-      'com a Bênção do Nosso Pavilhão',
-      'no Brilho das Lantejoulas e do Sol',
-      'de Mãos Dadas com a Arquibancada',
-      'na Grande Festa da Imortalidade',
-    ],
-    tags: [
-      'Uma Declaração de Amor em Samba',
-      'O Abraço do Povo na Passarela',
-      'Vida, Obra e Emoção',
-      'Legado de Ouro e Poesia',
-      'A Escola Canta Tua História',
-      'Eternos na Alma do Carnaval',
-    ],
-    lenses: [
-      'Enredo de enorme empatia popular, desenhado para provocar coro uníssono nas arquibancadas e notas máximas em Harmonia.',
-      'Reúne referências afetivas, objetos icônicos em escala gigante e alas que revivem fases marcantes da trajetória homenageada.',
-      'Destaca retratos artísticos, tipografia retrô e iluminação cênica que valoriza o rosto dos componentes na pista.',
-      'Forte apelo musical, abrindo espaço para citações melódicas sutis e bossas emocionantes na bateria.',
-      'A comissão de frente traz forte carga teatral e narrativa biográfica capaz de arrancar aplausos logo na abertura.',
-      'Finaliza com uma grande ala de convidados, velha guarda e crianças simbolizando a continuidade do legado.',
-    ],
-  },
-  critico: {
-    openers: [
-      'Grito da Passarela:',
-      'Espelho do Brasil:',
-      'Manifesto de Luz:',
-      'Alerta no Samba:',
-      'Atenção, País:',
-      'Sem Máscara:',
-      'Quem Paga a Conta?',
-      'Acorda, Gigante:',
-      'Entre o Luxo e a Lata:',
-      'O Avesso do Espelho:',
-      'Sátira e Verdade:',
-      'Na Boca do Povo:',
-      'Crônica Ácida:',
-      'Liberdade de Dizer:',
-      'Olho no Olho:',
-      'Fala, Periferia:',
-      'Denúncia em Folia:',
-      'A Voz que Não Cala:',
-    ],
-    subjects: [
-      { title: 'O Futuro das Grandes Metrópoles', focus: 'mobilidade, moradia digna, especulação imobiliária e o direito de sonhar na cidade' },
-      { title: 'A Febre das Telas e do Tempo Perdido', focus: 'a hiperconexão digital, algoritmos, solidão moderna e a urgência do abraço real' },
-      { title: 'A Riqueza que Vem do Trabalho Invisível', focus: 'entregadores, garis, feirantes, babás e operários que mantêm o país de pé' },
-      { title: 'O Planeta em Chamas e a Última Chance', focus: 'crise climática, desmatamento, rios poluídos e a luta pela sobrevivência da Terra' },
-      { title: 'A Batalha Contra a Fome e o Desperdício', focus: 'o contraste entre safras recordes, mesas vazias e a solidariedade das cozinhas comunitárias' },
-      { title: 'Os Vendedores de Ilusão e Falsas Promessas', focus: 'uma sátira ferina às mentiras políticas, boatos e milagres vendidos em praça pública' },
-      { title: 'A Censura que Tenta Calar a Arte', focus: 'a resistência dos artistas, carnavalescos, músicos e foliões contra o autoritarismo' },
-      { title: 'O Brasil Dividido Entre o Palácio e o Barraco', focus: 'a desigualdade histórica retratada com ironia, dor, orgulho e esperança de mudança' },
-      { title: 'A Corrida das Máquinas Contra a Alma Humana', focus: 'inteligência artificial, automação e aquilo que nenhum robô consegue copiar: o samba' },
-      { title: 'O Veneno na Mesa e a Força da Terra Limpa', focus: 'agroecologia, agricultura familiar e a defesa da água pura e das sementes crioulas' },
-      { title: 'A Saúde Mental na Era da Pressa', focus: 'o esgotamento do dia a dia, a ansiedade coletiva e o carnaval como respiro de vida' },
-      { title: 'Os Monstros do Preconceito e da Intolerância', focus: 'um desfile corajoso contra o racismo, a intolerância religiosa e todas as formas de ódio' },
-      { title: 'A Luta pela Escola Pública e pelo Livro', focus: 'o contraste entre o descaso com a educação e o poder transformador do conhecimento' },
-      { title: 'O Lixo que Vira Ouro na Mão do Povo', focus: 'consumismo desenfreado, catadores de recicláveis e a genialidade da economia circular' },
-      { title: 'A Memória Apagada das Cidades', focus: 'demolições de patrimônio, apagamento histórico e a resistência cultural dos bairros' },
-      { title: 'Os Mercadores da Fé e da Boa-Fé', focus: 'crítica bem-humorada à ganância disfarçada de virtude em contraste com a fé verdadeira' },
-      { title: 'A Água: O Verdadeiro Ouro do Século XXI', focus: 'a privatização das fontes, secas severas e a proteção urgente dos aquíferos e rios' },
-      { title: 'O Trânsito Caótico e a Vida em Fila', focus: 'o humor ácido sobre horas perdidas em engarrafamentos, boletos e burocracia sem fim' },
-      { title: 'A Força das Mulheres Contra o Silêncio', focus: 'respeito, igualdade, autonomia e o protagonismo feminino em todos os espaços' },
-      { title: 'A Cultura Popular Não Está à Venda', focus: 'a defesa das festas de rua, blocos, rodas de samba e da alma comunitária do carnaval' },
-      { title: 'O Custo do Progresso Sem Alma', focus: 'grandes obras que ignoram comunidades locais versus desenvolvimento humano real' },
-      { title: 'A Esperança que Teima em Florescer no Asfalto', focus: 'apesar das crises, o retrato da inventividade, do afeto e da coragem do brasileiro' },
-    ],
-    modifiers: [
-      'no Tribunal da Avenida',
-      'entre o Riso Ácido e o Protesto',
-      'do Luxo ao Lixo na Passarela',
-      'com a Coragem de Quem Não Se Cala',
-      'no Compasso da Consciência',
-      'para Acordar Quem Finge Não Ver',
-      'sob os Holofotes do Carnaval',
-      'da Periferia para o Mundo Inteiro',
-      'em Defesa da Vida e do Amanhã',
-      'com Ironia, Arte e Verdade',
-      'no Espelho Real da Nossa Gente',
-      'entre Sombras, Fogo e Alvorada',
-      'no Grito Forte da Arquibancada',
-      'com Sucata, Ouro e Poesia',
-      'na Contramão do Esquecimento',
-      'até que o Sol Brilhe pra Todos',
-    ],
-    tags: [
-      'Um Manifesto Carnavalesco',
-      'Sátira, Dor e Esperança',
-      'O Desfile que Faz Pensar',
-      'Arte como Arma de Liberdade',
-      'Retrato Sem Filtro do Brasil',
-      'A Passarela Exige Resposta',
-    ],
-    lenses: [
-      'Estética provocadora e contemporânea, misturando materiais alternativos, colagens urbanas e alegorias de forte impacto visual.',
-      'Inspirado nos grandes desfiles contestadores do samba, equilibra crítica contundente com humor inteligente e debochado.',
-      'Apostas dramáticas em preto, vermelho, cinza metálico e neon rasgados por cores vivas no setor final de esperança.',
-      'A letra do samba-enredo assume tom de crônica afiada, com refrões de fácil assimilação e grito de guerra marcante.',
-      'Forte teatralidade em todas as alas, com coreografias coletivas e faixas simbólicas de leitura imediata.',
-      'Alto potencial de repercussão na mídia e premiações, exigindo acabamento impecável para não perder clareza.',
-    ],
-  },
-  folclorico: {
-    openers: [
-      'Encantos do Brasil:',
-      'Cortejo Popular:',
-      'Festa e Magia:',
-      'Cores da Terra:',
-      'No Reino do Imaginário:',
-      'Lendas ao Luar:',
-      'Sertão, Mata e Mar:',
-      'Roda de Brincantes:',
-      'Mistérios da Noite:',
-      'Fantasia e Raiz:',
-      'Baile das Lendas:',
-      'Maravilhas do Norte ao Sul:',
-      'Contos da Fogueira:',
-      'Sonho de São João:',
-      'O Encantado:',
-      'Alegria em Romaria:',
-      'Feitiço da Floresta:',
-      'Ciranda de Luz:',
-    ],
-    subjects: [
-      { title: 'O Boi-Bumbá das Matas e das Ilhas', focus: 'o duelo colorido de Parintins, o bumba-meu-boi do Maranhão e a morte e ressurreição do boi' },
-      { title: 'As Lendas Encantadas dos Rios Amazônicos', focus: 'Iara, Boto, Cobra Grande, Vitória-Régia e os mistérios das águas barrentas e negras' },
-      { title: 'A Grande Festa de São João no Sertão', focus: 'fogueiras, quadrilhas, balões de papel, sanfona, forró pé-de-serra e bandeirinhas' },
-      { title: 'Os Bonecos Gigantes e o Frevo das Ladeiras', focus: 'Olinda, Recife, sombrinhas coloridas, clarins e a euforia contagiante das ruas' },
-      { title: 'As Criaturas Mágicas da Floresta Brasileira', focus: 'Curupira, Saci, Boitatá, Caipora e Matinta Pereira protegendo a mata dos invasores' },
-      { title: 'Os Cavalinhos-Marinhos, Reisados e Pastoris', focus: 'os autos populares de Natal e Reis com espelhos, fitas e coroas cintilantes' },
-      { title: 'O Universo Fantástico das Feiras Nordestinas', focus: 'Caruaru, barro de Mestre Vitalino, redes coloridas, cordéis, ervas e pífanos' },
-      { title: 'As Cavalhadas e Festas do Divino', focus: 'bandeiras vermelhas, pombas brancas, cavalos adornados e impérios comunitários' },
-      { title: 'As Brincadeiras de Rua da Infância Brasileira', focus: 'pipas, piões, amarelinha, cirandas, bolas de gude e cantigas que atravessam gerações' },
-      { title: 'Os Mistérios do Pantanal e do Cerrado', focus: 'araras, onças, ipês floridos, peões e causos contados ao pé do fogão a lenha' },
-      { title: 'As Rendilhadas e Bordadeiras do Litoral', focus: 'bilros que cantam, labirintos, filé alagoano e a poesia tecida fio a fio' },
-      { title: 'O Círio das Águas, Velas e Promessas', focus: 'a romaria fluvial, barcos enfeitados, cheiro de maniçoba e brinquedos de miriti' },
-      { title: 'As Lendas do Pampa e das Missões', focus: 'o Negrinho do Pastoreio, o minuano, o chimarrão e a mística das fronteiras do sul' },
-      { title: 'O Banquete das Frutas e Sabores Tropicais', focus: 'caju, açaí, jabuticaba, cupuaçu, manga e a fartura colorida dos pomares do país' },
-      { title: 'As Estrelas e Constelações Indígenas', focus: 'a Ema, o Homem Velho e o céu lido pelos povos originários como calendário vivo' },
-      { title: 'O Mundo Mágico dos Mamulengos e Fantoches', focus: 'teatro de bonecos, improviso, humor popular e personagens que ganham vida própria' },
-      { title: 'As Danças de Fita, Fandango e Carimbó', focus: 'saias rodadas, tambores de curimbó, rabecas e a alegria que costura os estados' },
-      { title: 'Os Segredos dos Corais e Sereias do Atlântico', focus: 'jangadas, pescadores, conchas, pérolas e cidades submersas da imaginação popular' },
-      { title: 'O Reino dos Pássaros e Borboletas da Mata', focus: 'uirapuru, tucanos, bem-te-vis e revoadas de cores que inspiram as fantasias' },
-      { title: 'As Superstições, Patuás e Simpatias do Povo', focus: 'fitinhas do Bonfim, pimenta, arruda, figa, olho grego e os amuletos de sorte' },
-      { title: 'O Carnavalesco Mundo dos Sonhos e do Sono', focus: 'pesadelos engraçados, nuvens de algodão, estrelas cadentes e o despertar da folia' },
-      { title: 'As Quatro Estações sob o Sol dos Trópicos', focus: 'chuvas de verão, flores da primavera, ventos de outono e noites festivas de inverno' },
-    ],
-    modifiers: [
-      'numa Explosão de Cores e Encanto',
-      'ao Som de Pífanos, Rabecas e Surdos',
-      'entre Fitas, Espelhos e Estrelas',
-      'na Ciranda Eterna do Povo',
-      'do Oiapoque ao Chuí em Folia',
-      'sob a Luz Prateada da Lua Cheia',
-      'no Baú Mágico da Imaginação',
-      'com Cheiro de Mato, Flor e Mar',
-      'na Passarela dos Sonhos',
-      'entre Causos, Rimas e Fantasia',
-      'com a Alegria de Ser Brasileiro',
-      'no Giro Festivo das Bandeiras',
-      'como Um Conto de Fadas Tropical',
-      'na Magia do Nosso Folclore',
-      'entre Águas Claras e Fogueiras',
-      'em Festa Grande até Amanhecer',
-    ],
-    tags: [
-      'Um Espetáculo de Cor e Magia',
-      'O Brasil que Brinca e Encanta',
-      'Lenda Viva na Avenida',
-      'Viagem pelo Imaginário Popular',
-      'Cortejo de Sonho e Fantasia',
-      'Folia, Fita e Encantamento',
-    ],
-    lenses: [
-      'Explosão cromática com uso generoso de fitas, espelhos, chita estilizada, plumas sintéticas e artesanato popular.',
-      'Leitura lúdica e solar, perfeita para conquistar crianças, famílias e jurados de Fantasias e Alegorias.',
-      'Alegorias com formas orgânicas, criaturas fantásticas articuladas e iluminação feérica de alto impacto noturno.',
-      'A bateria dialoga com ritmos regionais brasileiros (carimbó, baião, frevo, toada e ciranda) em bossas contagiantes.',
-      'Desfile leve, fluido e altamente dançante, favorecendo a Evolução e a empolgação da comunidade.',
-      'Riqueza de detalhes manuais inspirados em xilogravuras, cerâmica de barro e brinquedos de miriti.',
-    ],
-  },
-  patrocinado: {
-    openers: [
-      'Rota de Ouro:',
-      'Brasil que Produz:',
-      'Horizontes Vivos:',
-      'Destino de Luz:',
-      'Caminhos do Futuro:',
-      'Terra de Oportunidades:',
-      'Selo de Excelência:',
-      'Energia que Transforma:',
-      'Vitrine do Brasil:',
-      'Parceria em Festa:',
-      'Sabores e Destinos:',
-      'Expedição Especial:',
-      'Orgulho da Terra:',
-      'Passaporte Dourado:',
-      'Inovação na Avenida:',
-      'Maravilhas de',
-      'Trilhas do Desenvolvimento:',
-      'Conexão Brasil:',
-    ],
-    subjects: [
-      { title: 'Os Caminhos do Café Especial', focus: 'das montanhas cafeeiras às xícaras premiadas ao redor do mundo, com forte apoio do setor' },
-      { title: 'A Energia Limpa do Sol e dos Ventos', focus: 'parques eólicos, painéis solares e a transição energética que impulsiona o país' },
-      { title: 'Os Encantos das Serras e Vinícolas do Sul', focus: 'turismo de inverno, vindima, gastronomia serrana e tradição vitivinícola' },
-      { title: 'A Rota Azul do Turismo Litorâneo', focus: 'praias paradisíacas, resorts sustentáveis, esportes náuticos e hospitalidade costeira' },
-      { title: 'A Força do Cacau e do Chocolate Brasileiro', focus: 'das fazendas centenárias da Bahia e do Pará à alta confeitaria internacional' },
-      { title: 'O Futuro da Mobilidade e das Cidades Inteligentes', focus: 'trens modernos, veículos elétricos, conectividade e tecnologia a serviço do cotidiano' },
-      { title: 'As Águas Termais e Parques do Centro-Oeste', focus: 'ecoturismo, nascentes cristalinas, chapadas e roteiros de bem-estar' },
-      { title: 'A Arte da Cervejaria e das Festas de Outubro', focus: 'malte, lúpulo, tradição artesanal e grandes festivais gastronômicos' },
-      { title: 'Os Tesouros da Moda e da Indústria Têxtil', focus: 'algodão brasileiro, estilistas nacionais, polos de confecção e passarelas internacionais' },
-      { title: 'O Porto Digital e a Economia Criativa', focus: 'startups, games, música, design e jovens talentos movendo a nova economia' },
-      { title: 'As Cidades Históricas e o Turismo Cultural', focus: 'roteiros patrimoniais, pousadas charmosas, museus vivos e festivais de cinema' },
-      { title: 'A Colheita de Ouro das Frutas do Vale', focus: 'irrigação sustentável, uvas, mangas e exportação do semiárido para o planeta' },
-      { title: 'A Tradição dos Queijos e Azeites da Mantiqueira', focus: 'produtores artesanais, serras altas, premiações mundiais e turismo rural' },
-      { title: 'Os Grandes Mares da Construção Naval', focus: 'estaleiros, logística marítima, engenharia de ponta e comércio exterior' },
-      { title: 'O Brilho das Pedras Preciosas e da Joalheria', focus: 'esmeraldas, turmalinas, águas-marinhas e design brasileiro de luxo' },
-      { title: 'A Bioeconomia e os Cosméticos da Floresta', focus: 'óleos essenciais, andiroba, castanha e perfumaria sustentável de exportação' },
-      { title: 'As Pontes da Aviação e do Turismo Global', focus: 'aeroportos, rotas internacionais e o Brasil de braços abertos para o mundo' },
-      { title: 'O Universo da Gastronomia e dos Grandes Mercados', focus: 'chefs premiados, ingredientes regionais e a força do setor de alimentação' },
-      { title: 'A Indústria do Esporte e dos Grandes Eventos', focus: 'arenas modernas, maratonas, surfe, skate e o Brasil como palco esportivo' },
-      { title: 'Os Jardins de Flores de Holambra e das Serras', focus: 'floricultura, estufas tecnológicas, cores perfumadas e grandes exposições' },
-      { title: 'A Arte da Papelaria, Livros e Florestas Plantadas', focus: 'celulose certificada, reflorestamento produtivo e incentivo à leitura' },
-      { title: 'Os Sabores do Leite, Mel e Grãos do Interior', focus: 'cooperativas familiares, feiras agroindustriais e mesas fartas pelo país' },
-    ],
-    modifiers: [
-      'de Braços Abertos para o Mundo',
-      'com Investimento e Luxo na Pista',
-      'movendo Sonhos e Gerações',
-      'do Produtor ao Coração da Folia',
-      'em Uma Viagem de Alta Plástica',
-      'unindo Tradição e Tecnologia',
-      'no Roteiro Oficial do Carnaval',
-      'com Sabor, Cor e Hospitalidade',
-      'conectando Regiões e Culturas',
-      'do Interior para as Grandes Passarelas',
-      'em Busca de Um Futuro Sustentável',
-      'com Brilho Dourado e Modernidade',
-      'celebrando o Talento Brasileiro',
-      'em Grande Estilo na Avenida',
-      'entre Natureza, Arte e Inovação',
-      'no Compasso do Desenvolvimento',
-    ],
-    tags: [
-      'Projeto Cultural Patrocinado',
-      'Luxo e Fôlego Financeiro',
-      'Roteiro Oficial na Avenida',
-      'Apoio Institucional e Plástica',
-      'Parceria de Alto Orçamento',
-      'Destino em Destaque no Samba',
-    ],
-    lenses: [
-      'Garante robusta injeção de caixa via patrocínio cultural, permitindo acabamento luxuoso em carros e fantasias.',
-      'Requer sensibilidade do carnavalesco para evitar tom excessivamente comercial e preservar a emoção da comunidade.',
-      'Forte apelo visual em iluminação LED, materiais nobres e efeitos especiais financiados pelos apoiadores.',
-      'Estratégia ideal para equilibrar as finanças da agremiação ou sustentar uma folha salarial de estrelas.',
-      'Traduz a marca e o território patrocinador em metáforas lúdicas, gastronomia e festas populares.',
-      'Aposta em carros grandiosos e fantasias impecáveis para compensar eventual rigor dos jurados de Enredo.',
-    ],
-  },
-};
-
 /**
- * Total exato de combinações únicas de títulos disponíveis (banco curado + gerador combinatório).
+ * Total exato de combinações únicas de TÍTULOS de enredo produzíveis pelo gerador combinatório
+ * multi-eixo (> 1 bilhão de temas distintos) somado ao banco curado de clássicos.
  */
 export const TOTAL_POSSIBLE_ENREDOS: number =
   FULL_ENREDO_BANK.length +
   ALL_CATEGORIES.reduce((sum, cat) => {
-    const g = ENREDO_GRAMMAR[cat];
-    // 4 estruturas distintas de título combinando openers, subjects, modifiers e tags
+    const g = MEGA_ENREDO_GRAMMAR[cat];
+    const O = g.openers.length;
+    const S = g.subjects.length;
+    const M = g.motifs.length;
+    const H = g.horizons.length;
+    const T = g.subtitles.length;
     return (
       sum +
-      g.openers.length * g.subjects.length +
-      g.subjects.length * g.modifiers.length +
-      g.openers.length * g.subjects.length * g.modifiers.length +
-      g.subjects.length * g.tags.length
+      O * S +
+      S * H +
+      O * S * M +
+      O * S * M * H +
+      S * M * H * T +
+      O * S * M * H * T
     );
   }, 0);
+
+/** Formatação amigável para UI (ex.: "1,23 bilhão+") */
+export function formatHugeEnredoCount(count = TOTAL_POSSIBLE_ENREDOS): string {
+  if (count >= 1_000_000_000) {
+    return `${(count / 1_000_000_000).toFixed(2).replace('.', ',')} bilhão+`;
+  }
+  return count.toLocaleString('pt-BR');
+}
 
 /**
  * Normaliza o título de um enredo para comparação estrita (ignora acentos, caixa e pontuação)
@@ -1246,8 +772,9 @@ export function normalizeEnredoTitleKey(title: string): string {
 }
 
 /**
- * Coleta globalmente TODOS os títulos de enredos já usados no ano atual (em todas as 103 escolas
- * de todas as divisões) somados aos enredos aposentados de temporadas anteriores.
+ * Coleta globalmente TODOS os títulos de enredos já usados no ano atual (em TODAS as escolas
+ * de todas as divisões RJ + SP) somados a TODO o histórico de temporadas passadas de cada escola
+ * e ao registro permanente de títulos aposentados.
  */
 export function collectGlobalUsedEnredoKeys(
   schools: Record<string, School>,
@@ -1257,18 +784,24 @@ export function collectGlobalUsedEnredoKeys(
   const used = new Set<string>();
   if (retiredEnredoTitles) {
     for (const raw of retiredEnredoTitles) {
-      if (raw) used.add(normalizeEnredoTitleKey(raw));
+      if (raw) {
+        const key = normalizeEnredoTitleKey(raw);
+        if (key) used.add(key);
+      }
     }
   }
   for (const s of Object.values(schools)) {
     if (s.id !== excludeSchoolId && s.preparation?.enredo?.title) {
-      used.add(normalizeEnredoTitleKey(s.preparation.enredo.title));
+      const key = normalizeEnredoTitleKey(s.preparation.enredo.title);
+      if (key) used.add(key);
     }
+    // Varre TODO o histórico da agremiação (sem truncar!) para impedir reaproveitamento de temas antigos
     if (s.enredoHistory && s.enredoHistory.length > 0) {
-      // Considera o histórico recente da escola (últimas 6 temporadas) para impedir repetição
-      const recent = s.enredoHistory.slice(0, 6);
-      for (const h of recent) {
-        if (h.title) used.add(normalizeEnredoTitleKey(h.title));
+      for (const h of s.enredoHistory) {
+        if (h.title) {
+          const key = normalizeEnredoTitleKey(h.title);
+          if (key) used.add(key);
+        }
       }
     }
   }
@@ -1276,13 +809,72 @@ export function collectGlobalUsedEnredoKeys(
 }
 
 /**
- * Gera uma lista compacta de títulos aposentados na virada do ano (eliminando enredos antigos
- * da pauta ativa e mantendo janela deslizante limpa para evitar crescimento infinito ou bugs).
+ * Coleta os eixos temáticos centrais (`subjectKey`) já em uso na temporada atual entre todas as escolas
+ * e os aposentados da temporada anterior para promover rotatividade real de assuntos.
+ */
+export function collectGlobalUsedSubjectKeys(
+  schools: Record<string, School>,
+  retiredSubjectKeys?: string[],
+  excludeSchoolId?: string | null
+): { activeThisSeason: Set<string>; recentRetired: Set<string> } {
+  const activeThisSeason = new Set<string>();
+  const recentRetired = new Set<string>();
+
+  if (retiredSubjectKeys) {
+    for (const k of retiredSubjectKeys) {
+      if (k) recentRetired.add(k);
+    }
+  }
+
+  for (const s of Object.values(schools)) {
+    if (s.id !== excludeSchoolId && s.preparation?.enredo?.subjectKey) {
+      activeThisSeason.add(s.preparation.enredo.subjectKey);
+    }
+  }
+
+  return { activeThisSeason, recentRetired };
+}
+
+/**
+ * Conta quantas escolas da mesma divisão já escolheram cada categoria de enredo na temporada atual.
+ * Usado pela IA competitiva e pelo painel do jogador para evitar saturação e buscar originalidade.
+ */
+export function getDivisionEnredoCategoryCounts(
+  schools: Record<string, School>,
+  divisionId: string,
+  excludeSchoolId?: string | null
+): { counts: Record<EnredoCategory, number>; totalAssigned: number; divisionSize: number } {
+  const counts: Record<EnredoCategory, number> = {
+    afro: 0,
+    historico: 0,
+    homenagem: 0,
+    critico: 0,
+    folclorico: 0,
+    patrocinado: 0,
+  };
+  let totalAssigned = 0;
+  let divisionSize = 0;
+  for (const s of Object.values(schools)) {
+    if (s.divisionId !== divisionId) continue;
+    divisionSize++;
+    if (s.id === excludeSchoolId) continue;
+    const cat = s.preparation?.enredo?.category;
+    if (cat && counts[cat] !== undefined) {
+      counts[cat]++;
+      totalAssigned++;
+    }
+  }
+  return { counts, totalAssigned, divisionSize };
+}
+
+/**
+ * Gera a lista permanente de títulos aposentados na virada do ano (até 15.000 entradas,
+ * cobrindo mais de 100 temporadas inteiras de 141 escolas sem jamais reciclar um tema antigo).
  */
 export function buildNextRetiredEnredoTitles(
   previousRetired: string[] | undefined,
   schools: Record<string, School>,
-  maxEntries = 750
+  maxEntries = 15_000
 ): string[] {
   const ordered: string[] = [];
   const seen = new Set<string>();
@@ -1295,9 +887,13 @@ export function buildNextRetiredEnredoTitles(
     ordered.push(key);
   };
 
-  // Prioriza os enredos da temporada recém-encerrada no topo da janela
   for (const s of Object.values(schools)) {
     pushKey(s.preparation?.enredo?.title);
+    if (s.enredoHistory) {
+      for (const h of s.enredoHistory) {
+        pushKey(h.title);
+      }
+    }
   }
   if (previousRetired) {
     for (const oldKey of previousRetired) {
@@ -1308,95 +904,86 @@ export function buildNextRetiredEnredoTitles(
   return ordered.slice(0, maxEntries);
 }
 
-const SEASONAL_SUBTITLES: Record<EnredoCategory, string[]> = {
-  afro: [
-    'Canto de Axé e Memória',
-    'Na Gira Sagrada da Passarela',
-    'Herança Viva dos Tambores',
-    'Cortejo Real da Ancestralidade',
-    'Sob a Luz dos Orixás',
-    'Do Terreiro ao Coração do Povo',
-  ],
-  historico: [
-    'Memórias que Atravessam Séculos',
-    'Retrato Vivo de Uma Nação',
-    'Nos Trilhos do Tempo e da Glória',
-    'Epopeia Contada em Samba',
-    'Crônica Monumental na Avenida',
-    'As Vozes que Construíram o País',
-  ],
-  homenagem: [
-    'Aplausos Eternos na Passarela',
-    'Tributo em Ouro e Poesia',
-    'Legado Imortal do Nosso Povo',
-    'Estrela que Brilha na Avenida',
-    'Emocionado Abraço da Comunidade',
-    'Coração Batendo no Ritmo do Samba',
-  ],
-  critico: [
-    'Manifesto que Ecoa nas Arquibancadas',
-    'O Grito que o Brasil Precisa Ouvir',
-    'Arte, Coragem e Consciência',
-    'Sem Filtro no Palco do Carnaval',
-    'Da Sátira Ácida à Esperança',
-    'A Voz Viva da Periferia',
-  ],
-  folclorico: [
-    'Festa de Cores, Lendas e Encanto',
-    'O Brasil Mágico em Cortejo',
-    'Ciranda de Sonhos na Avenida',
-    'Alegria Popular até Amanhecer',
-    'Folia, Fita e Imaginário Vivo',
-    'Espetáculo de Raiz e Fantasia',
-  ],
-  patrocinado: [
-    'Roteiro de Luxo e Inovação',
-    'Parceria de Grande Espetáculo',
-    'Vitrine Dourada do Brasil',
-    'Destino de Festa na Passarela',
-    'Tecnologia, Cultura e Brilho',
-    'Conexão Criativa no Carnaval',
-  ],
-};
+/**
+ * Gera a janela rotativa dos eixos temáticos (`subjectKey`) da temporada recém-encerrada
+ * (~150 eixos em descanso imediato, mantendo sempre ~150 eixos frescos disponíveis no ano seguinte).
+ */
+export function buildNextRetiredSubjectKeys(
+  previousRetired: string[] | undefined,
+  schools: Record<string, School>,
+  maxEntries = 150
+): string[] {
+  const ordered: string[] = [];
+  const seen = new Set<string>();
+
+  const push = (key: string | undefined) => {
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    ordered.push(key);
+  };
+
+  for (const s of Object.values(schools)) {
+    push(s.preparation?.enredo?.subjectKey);
+  }
+  if (previousRetired && ordered.length < maxEntries) {
+    for (const old of previousRetired) {
+      push(old);
+      if (ordered.length >= maxEntries) break;
+    }
+  }
+  return ordered.slice(0, maxEntries);
+}
+
+function joinOpenerAndSubject(opener: string, subjectTitle: string): string {
+  const trimmed = opener.trim();
+  const safeSubject =
+    trimmed.endsWith(':') && subjectTitle.includes(':')
+      ? subjectTitle.replace(/:\s*/, ', ')
+      : subjectTitle;
+  return `${trimmed} ${safeSubject}`;
+}
 
 function makeDynamicEnredo(
   category: EnredoCategory,
   year: number,
   salt: number,
-  schoolKey = ''
+  schoolKey = '',
+  forcedSubjectIndex?: number
 ): EnredoOption {
-  const g = ENREDO_GRAMMAR[category];
-  const subs = SEASONAL_SUBTITLES[category];
-  const s1 = hashSeed(`dyn1-y${year}-${category}-${schoolKey}-${salt}`);
-  const s2 = hashSeed(`dyn2-${salt * 37}-y${year * 11}-${category}-${schoolKey}`);
-  const s3 = hashSeed(`dyn3-${schoolKey}-${year * 17}-${salt * 23}-${category}`);
-  const s4 = hashSeed(`dyn4-${year * 29}-${salt * 41}-${schoolKey}-${category}`);
+  const g = MEGA_ENREDO_GRAMMAR[category];
+  // 5 hashes independentes garantindo cobertura uniforme dos > 1,2 bilhão de estados
+  const h1 = hashSeed(`mega1-y${year * 13}-${category}-${schoolKey}-${salt * 19}`);
+  const h2 = hashSeed(`mega2-${salt * 37}-y${year * 17}-${category}-${schoolKey}`);
+  const h3 = hashSeed(`mega3-${schoolKey}-${year * 23}-${salt * 43}-${category}`);
+  const h4 = hashSeed(`mega4-${year * 29}-${salt * 59}-${schoolKey}-${category}`);
+  const h5 = hashSeed(`mega5-${category}-${salt * 71}-${year * 41}-${schoolKey}`);
 
-  const opener = g.openers[s1 % g.openers.length];
-  const subj = g.subjects[s2 % g.subjects.length];
-  const modifier = g.modifiers[s3 % g.modifiers.length];
-  const tag = g.tags[(s1 + s3) % g.tags.length];
-  const sub = subs[s4 % subs.length];
-  const lens = g.lenses[(s2 + s4) % g.lenses.length];
+  const opener = g.openers[h1 % g.openers.length];
+  const subjIdx =
+    forcedSubjectIndex !== undefined
+      ? Math.abs(forcedSubjectIndex) % g.subjects.length
+      : h2 % g.subjects.length;
+  const subj = g.subjects[subjIdx];
+  const motif = g.motifs[h3 % g.motifs.length];
+  const horizon = g.horizons[h4 % g.horizons.length];
+  const subtitle = g.subtitles[h5 % g.subtitles.length];
+  const lens = g.lenses[(h2 + h5) % g.lenses.length];
 
-  const pattern = (s1 >> 3) % 6;
+  // Distribuição equilibrada entre títulos curtos icônicos e grandes títulos poéticos de passarela
+  const patternRoll = (h1 >> 4) % 10;
   let title: string;
-  if (pattern === 0) {
-    title = `${opener} ${subj.title}`;
-  } else if (pattern === 1) {
-    title = `${subj.title} — ${modifier}`;
-  } else if (pattern === 2) {
-    title = opener.endsWith(':')
-      ? `${opener} ${subj.title}, ${modifier}`
-      : `${opener} ${subj.title} — ${modifier}`;
-  } else if (pattern === 3) {
-    title = `${subj.title}: ${tag}`;
-  } else if (pattern === 4) {
-    title = opener.endsWith(':')
-      ? `${opener} ${subj.title} (${sub})`
-      : `${opener} ${subj.title}: ${sub}`;
+  if (patternRoll === 0) {
+    title = joinOpenerAndSubject(opener, subj.title);
+  } else if (patternRoll === 1) {
+    title = `${subj.title} — ${horizon}`;
+  } else if (patternRoll === 2 || patternRoll === 3) {
+    title = `${joinOpenerAndSubject(opener, subj.title)} ${motif}`;
+  } else if (patternRoll === 4 || patternRoll === 5) {
+    title = `${joinOpenerAndSubject(opener, subj.title)} ${motif}, ${horizon}`;
+  } else if (patternRoll === 6 || patternRoll === 7) {
+    title = `${subj.title} ${motif}, ${horizon} — ${subtitle}`;
   } else {
-    title = `${subj.title} — ${modifier}: ${sub}`;
+    title = `${joinOpenerAndSubject(opener, subj.title)} ${motif}, ${horizon} — ${subtitle}`;
   }
 
   const capFocus = subj.focus.charAt(0).toUpperCase() + subj.focus.slice(1);
@@ -1404,39 +991,44 @@ function makeDynamicEnredo(
 
   const isSponsored = category === 'patrocinado';
   return {
-    id: `enr_y${year}_${category}_${s1.toString(36)}_${(s2 % 46656).toString(36)}_${(salt % 1296).toString(36)}`,
+    id: `enr_y${year}_${category}_${h1.toString(36)}_${(h2 % 46656).toString(36)}_${(h5 % 46656).toString(36)}_${(salt % 1296).toString(36)}`,
     title,
     synopsis,
     category,
-    potencialEnredo: isSponsored ? 78 + (s1 % 11) : 85 + (s1 % 13),
-    potencialVisual: 85 + (s2 % 13),
-    potencialComunidade: isSponsored ? 76 + (s3 % 11) : 84 + (s3 % 14),
+    subType: subj.subType,
+    subjectKey: subj.key,
+    potencialEnredo: isSponsored ? 78 + (h1 % 11) : 85 + (h1 % 13),
+    potencialVisual: 85 + (h2 % 13),
+    potencialComunidade: isSponsored ? 76 + (h3 % 11) : 84 + (h3 % 14),
     sponsorshipBonus: isSponsored
-      ? 1650000 + ((s2 >> 2) % 6) * 250000
-      : s3 % 4 === 0
-        ? 120000 + ((s1 >> 5) % 4) * 90000
+      ? 1650000 + ((h2 >> 2) % 6) * 250000
+      : h3 % 4 === 0
+        ? 120000 + ((h1 >> 5) % 4) * 90000
         : 0,
-    prestigeDelta: isSponsored ? -1 : s1 % 3 === 0 ? 2 : 1,
+    prestigeDelta: isSponsored ? -1 : h1 % 3 === 0 ? 2 : 1,
   };
 }
 
 /**
- * Helper interno para verificar se um título já foi usado (aceita Set normalizado ou títulos brutos).
+ * Verifica se um título já foi usado (aceita Set normalizado ou títulos brutos).
  */
-function isTitleAlreadyTaken(title: string, usedSet: Set<string>): boolean {
+export function isTitleAlreadyTaken(title: string, usedSet: Set<string>): boolean {
+  if (!title.trim()) return false;
   if (usedSet.has(title)) return true;
   const norm = normalizeEnredoTitleKey(title);
-  return usedSet.has(norm);
+  return norm.length > 0 && usedSet.has(norm);
 }
 
 function markTitleTaken(title: string, usedSet: Set<string>): void {
-  usedSet.add(normalizeEnredoTitleKey(title));
+  const norm = normalizeEnredoTitleKey(title);
+  if (norm) usedSet.add(norm);
 }
 
 /**
  * Retorna a pauta anual INÉDITA de enredos gerados para a temporada `year`
- * (padrão: 24 opções, 4 por categoria). Elimina enredos antigos de anos anteriores
- * e exclui absolutamente TODOS os enredos escolhidos por qualquer escola do jogo.
+ * (padrão: 24 opções, 4 por categoria). Elimina enredos antigos de anos anteriores,
+ * bloqueia 100% dos títulos usados por qualquer outra escola do jogo e prioriza
+ * eixos temáticos (`subjectKey`) frescos que ainda não apareceram no Carnaval atual.
  */
 export function getSeasonalEnredoPool(
   year: number,
@@ -1444,16 +1036,19 @@ export function getSeasonalEnredoPool(
   usedBySchoolIds: Set<string>,
   globalUsedTitles: Set<string>,
   seedOffset = 0,
-  perCategory = 4
+  perCategory = 4,
+  usedSubjectContext?: { activeThisSeason: Set<string>; recentRetired: Set<string> }
 ): EnredoOption[] {
   const result: EnredoOption[] = [];
   const usedKeysInPool = new Set<string>();
+  const usedSubjectsInPool = new Set<string>();
 
   for (const cat of ALL_CATEGORIES) {
     const chosen: EnredoOption[] = [];
+    const g = MEGA_ENREDO_GRAMMAR[cat];
 
-    // Apenas na 1ª temporada (ou se ainda houver clássicos nunca usados/aposentados), permite até 1 curado inédito
-    if (seedOffset === 0) {
+    // Apenas na 1ª carga da temporada inaugural (se ainda houver clássico nunca aposentado), inclui até 1 clássico
+    if (seedOffset === 0 && year === 2027) {
       const curatedCandidates = FULL_ENREDO_BANK.filter((e) => e.category === cat)
         .filter(
           (e) =>
@@ -1469,30 +1064,50 @@ export function getSeasonalEnredoPool(
 
       const curatedPick = curatedCandidates[0];
       if (curatedPick) {
-        // Re-etiqueta o ID com o ano para garantir ciclo limpo na temporada
         const freshCurated: EnredoOption = {
           ...curatedPick,
           id: `enr_y${year}_cur_${curatedPick.id}`,
+          subType: curatedPick.subType ?? 'Clássico Inédito',
         };
         chosen.push(freshCurated);
         usedKeysInPool.add(normalizeEnredoTitleKey(freshCurated.title));
       }
     }
 
-    // Preenche o restante (ou 100% nas renovações de pauta) com criações procedurais anuais 100% inéditas
-    let salt = 1;
-    while (chosen.length < perCategory && salt <= 160) {
-      const dyn = makeDynamicEnredo(cat, year, seedOffset * 173 + salt * 13, schoolId);
-      const normKey = normalizeEnredoTitleKey(dyn.title);
-      if (
-        !usedBySchoolIds.has(dyn.id) &&
-        !isTitleAlreadyTaken(dyn.title, globalUsedTitles) &&
-        !usedKeysInPool.has(normKey)
-      ) {
-        chosen.push(dyn);
-        usedKeysInPool.add(normKey);
+    const startIdx =
+      hashSeed(`pool-start-${year}-${schoolId}-${cat}-${seedOffset}`) % g.subjects.length;
+    for (let pass = 0; pass < 3 && chosen.length < perCategory; pass++) {
+      for (let step = 0; step < g.subjects.length && chosen.length < perCategory; step++) {
+        const subjIdx = (startIdx + step * 7) % g.subjects.length;
+        const subj = g.subjects[subjIdx];
+        if (usedSubjectsInPool.has(subj.key)) continue;
+        if (
+          pass === 0 &&
+          (usedSubjectContext?.activeThisSeason.has(subj.key) ||
+            usedSubjectContext?.recentRetired.has(subj.key))
+        ) {
+          continue;
+        }
+        if (pass === 1 && usedSubjectContext?.activeThisSeason.has(subj.key)) {
+          continue;
+        }
+
+        for (let attempt = 1; attempt <= 6; attempt++) {
+          const salt = seedOffset * 197 + step * 29 + attempt * 13 + pass * 1009;
+          const dyn = makeDynamicEnredo(cat, year, salt, schoolId, subjIdx);
+          const normKey = normalizeEnredoTitleKey(dyn.title);
+          if (
+            !usedBySchoolIds.has(dyn.id) &&
+            !isTitleAlreadyTaken(dyn.title, globalUsedTitles) &&
+            !usedKeysInPool.has(normKey)
+          ) {
+            chosen.push(dyn);
+            usedKeysInPool.add(normKey);
+            usedSubjectsInPool.add(subj.key);
+            break;
+          }
+        }
       }
-      salt += 1;
     }
 
     result.push(...chosen);
@@ -1503,17 +1118,20 @@ export function getSeasonalEnredoPool(
 
 /**
  * Seleciona a categoria estratégica ideal de enredo para uma escola da IA
- * com base em caixa, comunidade, prestígio, divisão e momento esportivo.
+ * com dinâmica viva, realista e competitiva:
+ * - Evita repetir a própria categoria das 2 últimas temporadas (rotatividade da escola)
+ * - Monitora a distribuição da própria divisão para fugir de saturação temática e buscar bônus de originalidade
+ * - Considera caixa/crise, identidade cultural da escola, prestígio e momento competitivo
  */
 function pickStrategicCpuEnredoCategory(
   school: School,
   year: number,
   index: number,
-  tier = 2
+  tier = 2,
+  divisionCatCounts?: Record<EnredoCategory, number>,
+  divisionSize = 12
 ): EnredoCategory {
   const seed = hashSeed(`cpu-strat-cat-${year}-${school.id}-${index}`);
-  const roll = seed % 100;
-
   const isLowCash =
     school.budget < school.annualRevenue * 0.14 ||
     Boolean(school.financialCrisis && !school.financialCrisis.settled);
@@ -1521,51 +1139,91 @@ function pickStrategicCpuEnredoCategory(
   const isRisingChallenger =
     school.lastSeasonMovement === 'promoted' || (tier <= 2 && school.prestige >= 74);
 
-  if (isLowCash) {
-    if (roll < 38) return 'patrocinado';
-    if (roll < 56) return 'folclorico';
-    if (roll < 72) return 'homenagem';
-    if (roll < 86) return 'afro';
-    return 'critico';
+  const lastCat = school.enredoHistory?.[0]?.category;
+  const prevCat = school.enredoHistory?.[1]?.category;
+
+  const weights: Record<EnredoCategory, number> = {
+    afro: isTraditionalPower ? 28 : isRisingChallenger ? 24 : 20,
+    historico: isTraditionalPower ? 24 : isRisingChallenger ? 20 : 18,
+    homenagem: isTraditionalPower ? 20 : 18,
+    critico: isRisingChallenger ? 22 : isTraditionalPower ? 14 : 16,
+    folclorico: 18,
+    patrocinado: isLowCash ? 42 : isTraditionalPower ? 8 : 13,
+  };
+
+  // Onda cultural anual que rotaciona tendências a cada Carnaval
+  const waveCats: EnredoCategory[] = ['afro', 'historico', 'homenagem', 'folclorico', 'critico'];
+  const annualWaveCat = waveCats[hashSeed(`wave-cat-${year}`) % waveCats.length];
+  weights[annualWaveCat] += 6;
+
+  // Rotatividade própria da escola: evita repetir a mesma categoria do último ano e suavemente de 2 anos atrás
+  if (lastCat && !(lastCat === 'patrocinado' && isLowCash)) {
+    weights[lastCat] = Math.max(2, Math.round(weights[lastCat] * 0.18));
   }
-  if (isTraditionalPower) {
-    if (roll < 28) return 'afro';
-    if (roll < 50) return 'historico';
-    if (roll < 68) return 'homenagem';
-    if (roll < 82) return 'folclorico';
-    if (roll < 93) return 'critico';
-    return 'patrocinado';
-  }
-  if (isRisingChallenger) {
-    if (roll < 24) return 'afro';
-    if (roll < 44) return 'critico';
-    if (roll < 62) return 'historico';
-    if (roll < 78) return 'folclorico';
-    if (roll < 90) return 'homenagem';
-    return 'patrocinado';
+  if (prevCat && prevCat !== lastCat) {
+    weights[prevCat] = Math.max(4, Math.round(weights[prevCat] * 0.55));
   }
 
+  // Competitividade anti-saturação na divisão: escolas fogem de categorias superlotadas no grupo
+  if (divisionCatCounts && divisionSize > 0) {
+    const idealPerCat = Math.max(1, divisionSize / 5);
+    for (const cat of ALL_CATEGORIES) {
+      const count = divisionCatCounts[cat] ?? 0;
+      if (count === 0) {
+        weights[cat] = Math.round(weights[cat] * 1.28);
+      } else if (count >= Math.ceil(idealPerCat * 1.35)) {
+        weights[cat] = Math.max(2, Math.round(weights[cat] * 0.35));
+      } else if (count >= Math.ceil(idealPerCat)) {
+        weights[cat] = Math.max(3, Math.round(weights[cat] * 0.65));
+      }
+    }
+  }
+
+  const totalWeight = ALL_CATEGORIES.reduce((acc, c) => acc + Math.max(1, weights[c]), 0);
+  let cursor = seed % totalWeight;
+  for (const cat of ALL_CATEGORIES) {
+    cursor -= Math.max(1, weights[cat]);
+    if (cursor < 0) return cat;
+  }
   return ALL_CATEGORIES[seed % ALL_CATEGORIES.length];
+}
+
+export interface EnredoRotationContext {
+  activeSubjectKeys?: Set<string>;
+  retiredSubjectKeys?: Set<string>;
+  divisionCategoryCounts?: Record<EnredoCategory, number>;
+  divisionSize?: number;
 }
 
 /**
  * Gera um enredo ANUAL ESTRITAMENTE ÚNICO para uma escola (CPU ou fallback) na temporada `year`.
- * Garante 0 repetições entre todas as 103 escolas do jogo e elimina enredos de anos anteriores.
+ * Garante:
+ * - 0 repetições de título entre TODAS as 141 escolas do jogo e TODOS os anos anteriores
+ * - 0 colisão de eixo temático (`subjectKey`) entre escolas na mesma temporada (300 eixos > 141 escolas)
+ * - Descanso automático dos eixos usados na temporada anterior + anti-saturação por divisão
  */
 export function pickUniqueCpuEnredo(
   school: School,
   year: number,
   index: number,
   globalUsedTitles: Set<string>,
-  tier = 2
+  tier = 2,
+  rotationContext?: EnredoRotationContext
 ): EnredoOption {
   const usedBySchool = new Set((school.enredoHistory ?? []).map((h) => h.enredoId));
   const usedTitlesBySchool = new Set(
     (school.enredoHistory ?? []).map((h) => normalizeEnredoTitleKey(h.title))
   );
-  const preferredCat = pickStrategicCpuEnredoCategory(school, year, index, tier);
+  const preferredCat = pickStrategicCpuEnredoCategory(
+    school,
+    year,
+    index,
+    tier,
+    rotationContext?.divisionCategoryCounts,
+    rotationContext?.divisionSize ?? 12
+  );
 
-  const isCollision = (e: EnredoOption) => {
+  const isTitleCollision = (e: EnredoOption) => {
     const key = normalizeEnredoTitleKey(e.title);
     return (
       usedBySchool.has(e.id) ||
@@ -1574,61 +1232,92 @@ export function pickUniqueCpuEnredo(
     );
   };
 
-  // Pequena parcela (~12%) pode usar um clássico curado que NUNCA foi usado no jogo ainda
+  const commitPick = (picked: EnredoOption): EnredoOption => {
+    markTitleTaken(picked.title, globalUsedTitles);
+    if (picked.subjectKey && rotationContext?.activeSubjectKeys) {
+      rotationContext.activeSubjectKeys.add(picked.subjectKey);
+    }
+    if (rotationContext?.divisionCategoryCounts) {
+      rotationContext.divisionCategoryCounts[picked.category] =
+        (rotationContext.divisionCategoryCounts[picked.category] ?? 0) + 1;
+    }
+    return picked;
+  };
+
+  // Pequena parcela (~8% apenas nas 2 primeiras temporadas) pode estrear um clássico curado 100% inédito
   const curatedRoll = hashSeed(`cpu-cur-${year}-${school.id}-${index}`) % 100;
-  if (curatedRoll < 12) {
+  if (year <= 2028 && curatedRoll < 8) {
     const ordered = FULL_ENREDO_BANK.filter((e) => e.category === preferredCat).sort((a, b) => {
       const ha = hashSeed(`y${year * 17}-${school.id}-${index}-${a.id}`);
       const hb = hashSeed(`y${year * 17}-${school.id}-${index}-${b.id}`);
       return ha - hb;
     });
-    const ideal = ordered.find((e) => !isCollision(e));
+    const ideal = ordered.find((e) => !isTitleCollision(e));
     if (ideal) {
-      const annualIdeal: EnredoOption = {
+      return commitPick({
         ...ideal,
         id: `enr_y${year}_cur_${ideal.id}`,
-      };
-      markTitleTaken(annualIdeal.title, globalUsedTitles);
-      return annualIdeal;
+        subType: ideal.subType ?? 'Clássico Inédito',
+      });
     }
   }
 
-  // Gera enredo procedural anual inédito na categoria estratégica preferida (até 80 tentativas)
-  for (let attempt = 1; attempt <= 80; attempt++) {
-    const dyn = makeDynamicEnredo(preferredCat, year, index * 31 + attempt * 17, school.id);
-    if (!isCollision(dyn)) {
-      markTitleTaken(dyn.title, globalUsedTitles);
-      return dyn;
-    }
-  }
+  const catOrder: EnredoCategory[] = [
+    preferredCat,
+    ...ALL_CATEGORIES.filter((c) => c !== preferredCat),
+  ];
 
-  // Se a categoria preferida esgotou na combinação de salt, varre todas as demais categorias
-  for (let catShift = 1; catShift < ALL_CATEGORIES.length; catShift++) {
-    const altCat = ALL_CATEGORIES[(ALL_CATEGORIES.indexOf(preferredCat) + catShift) % ALL_CATEGORIES.length];
-    for (let attempt = 1; attempt <= 60; attempt++) {
-      const dyn = makeDynamicEnredo(altCat, year, index * 53 + attempt * 29 + catShift * 101, school.id);
-      if (!isCollision(dyn)) {
-        markTitleTaken(dyn.title, globalUsedTitles);
-        return dyn;
+  // Passada 0: exige eixo temático NEM usado este ano NEM usado na temporada passada
+  // Passada 1: exige eixo temático NÃO usado este ano (141 assuntos 100% distintos no mesmo Carnaval!)
+  // Passada 2: fallback relaxado de eixo, mantendo 0 colisão de título
+  for (let pass = 0; pass < 3; pass++) {
+    for (let catIdx = 0; catIdx < catOrder.length; catIdx++) {
+      const cat = catOrder[catIdx];
+      const g = MEGA_ENREDO_GRAMMAR[cat];
+      const startSubj =
+        hashSeed(`cpu-subj-${year}-${school.id}-${index}-${cat}-${pass}`) % g.subjects.length;
+
+      for (let step = 0; step < g.subjects.length; step++) {
+        const subjIdx = (startSubj + step * 11) % g.subjects.length;
+        const subj = g.subjects[subjIdx];
+
+        if (pass === 0) {
+          if (
+            rotationContext?.activeSubjectKeys?.has(subj.key) ||
+            rotationContext?.retiredSubjectKeys?.has(subj.key)
+          ) {
+            continue;
+          }
+        } else if (pass === 1) {
+          if (rotationContext?.activeSubjectKeys?.has(subj.key)) {
+            continue;
+          }
+        }
+
+        for (let attempt = 1; attempt <= 12; attempt++) {
+          const salt = index * 53 + attempt * 29 + step * 17 + catIdx * 101 + pass * 1597;
+          const dyn = makeDynamicEnredo(cat, year, salt, school.id, subjIdx);
+          if (!isTitleCollision(dyn)) {
+            return commitPick(dyn);
+          }
+        }
       }
     }
   }
 
-  // Garantia matemática absoluta contra colisão mesmo após 100+ temporadas
+  // Garantia matemática absoluta contra colisão mesmo após 1.000+ temporadas
   const baseDyn = makeDynamicEnredo(preferredCat, year, index * 109 + year * 13, school.id);
-  let uniqueTitle = `${baseDyn.title} — Edição ${school.shortName} ${year}`;
+  let uniqueTitle = `${baseDyn.title} — Crônica ${school.shortName} ${year}`;
   let suffix = 2;
   while (isTitleAlreadyTaken(uniqueTitle, globalUsedTitles)) {
     uniqueTitle = `${baseDyn.title} (${school.shortName} · ${year}-${suffix})`;
     suffix++;
   }
-  const guaranteed: EnredoOption = {
+  return commitPick({
     ...baseDyn,
     id: `enr_y${year}_u_${school.id}_${suffix}`,
     title: uniqueTitle,
-  };
-  markTitleTaken(guaranteed.title, globalUsedTitles);
-  return guaranteed;
+  });
 }
 
 const REAL_COMPOSERS_RJ = [

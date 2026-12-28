@@ -4,7 +4,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { Award, Building2, Crown, History, Trophy, X } from 'lucide-react';
+import { Award, BookOpen, Building2, ChevronDown, ChevronUp, Crown, History, MapPin, Palette, Sparkles, Trophy, X } from 'lucide-react';
 import {
   CarnavalescoQuesitoGrade,
   CarnavalescoSeasonRecord,
@@ -15,6 +15,11 @@ import {
   computeCarnavalescoCareerSummary,
   formatQuesitoAvg,
 } from '../engine/carnavalescoHistory';
+import {
+  buildCarnavalescoFullBiography,
+  buildCarnavalescoSeasonChronicle,
+  buildCarnavalescoSeasonChronicleDetailed,
+} from '../engine/carnavalescoDossier';
 import { formatTenths } from '../engine/scoring';
 import { PLAYER_CARNAVALESCO_ID } from '../engine/career';
 import { SchoolCrest } from './SchoolCrest';
@@ -60,15 +65,28 @@ export function CarnavalescoHistoryContent({
   professional,
   compactHeader = false,
 }: CarnavalescoHistoryContentProps) {
-  const [innerTab, setInnerTab] = useState<'overview' | 'seasons'>('overview');
+  const [innerTab, setInnerTab] = useState<'biography' | 'overview' | 'seasons'>('biography');
   const [seasonFilter, setSeasonFilter] = useState<'all' | 'simulated' | 'titles'>('all');
   const [schoolFilter, setSchoolFilter] = useState<string>('all');
+  const [expandedSeasonChrons, setExpandedSeasonChrons] = useState<Record<string, boolean>>({});
+
+  const toggleSeasonChron = (key: string, defaultOpen: boolean) => {
+    setExpandedSeasonChrons((prev) => ({
+      ...prev,
+      [key]: !(prev[key] ?? defaultOpen),
+    }));
+  };
 
   const isPlayerPro =
     state.playerRole === 'carnavalesco' &&
     professional.id === (state.carnavalescoCareer?.proId ?? PLAYER_CARNAVALESCO_ID);
 
   const summary = useMemo(() => computeCarnavalescoCareerSummary(professional), [professional]);
+  const fullBiography = useMemo(
+    () => buildCarnavalescoFullBiography(professional, state),
+    [professional, state]
+  );
+  const writtenProfile = fullBiography.profile;
   const allSeasons = useMemo(
     () => [...(professional.careerSeasons ?? [])].sort((a, b) => b.year - a.year),
     [professional.careerSeasons]
@@ -217,6 +235,18 @@ export function CarnavalescoHistoryContent({
       <div className="flex max-w-full items-center gap-1 overflow-x-auto border-b border-[#222836] no-scrollbar touch-scroll-x">
         <button
           type="button"
+          onClick={() => setInnerTab('biography')}
+          className={`inline-flex min-h-[40px] items-center gap-1.5 border-b-2 px-3.5 py-2 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+            innerTab === 'biography'
+              ? 'border-[#D4AF37] text-[#F2D675]'
+              : 'border-transparent text-[#98A0B3] hover:text-[#F1EFEA]'
+          }`}
+        >
+          <BookOpen className="h-3.5 w-3.5" />
+          Biografia &amp; Origem
+        </button>
+        <button
+          type="button"
           onClick={() => setInnerTab('overview')}
           className={`inline-flex min-h-[40px] items-center gap-1.5 border-b-2 px-3.5 py-2 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
             innerTab === 'overview'
@@ -241,7 +271,191 @@ export function CarnavalescoHistoryContent({
         </button>
       </div>
 
-      {summary.totalSeasons === 0 ? (
+      {innerTab === 'biography' ? (
+        <div className="space-y-4">
+          {/* Biografia Profunda em 4 Capítulos */}
+          <div className="rounded-xl border border-[#222836] bg-[#10131B] p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-3">
+              <div>
+                <h4 className="flex items-center gap-1.5 text-sm font-semibold text-[#F7F5F0]">
+                  <BookOpen className="h-4 w-4 text-[#D4AF37]" />
+                  Dossiê Biográfico Completo — Carreira em Detalhes
+                </h4>
+                <p className="mt-0.5 text-[11px] text-[#98A0B3]">
+                  Origens, linguagem estética, processo de barracão, passagens por escolas e momento atual
+                </p>
+              </div>
+              <span className="rounded-md border border-[#D4AF37]/30 bg-[#D4AF37]/10 px-2.5 py-1 text-[11px] font-medium text-[#F2D675]">
+                {writtenProfile.generationLabel}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div className="rounded-lg bg-[#0B0E14] p-3.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#D4AF37]">
+                  <MapPin className="h-3.5 w-3.5" />
+                  Onde Surgiu
+                </div>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#E6E3DC]">
+                  {writtenProfile.originPlace}
+                </p>
+              </div>
+              <div className="rounded-lg bg-[#0B0E14] p-3.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#D4AF37]">
+                  <Palette className="h-3.5 w-3.5" />
+                  Estilo Artístico &amp; Assinatura
+                </div>
+                <p className="mt-1.5 text-xs font-medium text-[#F7F5F0]">
+                  {writtenProfile.artisticStyle}
+                </p>
+                <p className="mt-1 text-[11px] leading-relaxed text-[#98A0B3]">
+                  {writtenProfile.aestheticSignature}
+                </p>
+              </div>
+            </div>
+
+            {/* 4 Capítulos Escritos da Carreira */}
+            <div className="space-y-3">
+              {fullBiography.chapters.map((chapter) => (
+                <div
+                  key={chapter.id}
+                  className="rounded-xl border border-white/[0.06] bg-[#0B0E14] p-4 space-y-2"
+                >
+                  <div>
+                    <h5 className="text-xs sm:text-sm font-semibold text-[#F2D675]">{chapter.title}</h5>
+                    <p className="text-[11px] text-[#7B849B]">{chapter.subtitle}</p>
+                  </div>
+                  <div className="space-y-2 text-xs leading-relaxed text-[#D8DDE8]">
+                    {chapter.paragraphs.map((para, pIdx) => (
+                      <p key={`${chapter.id}_p_${pIdx}`}>{para}</p>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-3 text-[11px]">
+              <span className="font-semibold text-[#98A0B3]">Escolas &amp; Mentores Formativos:</span>
+              {writtenProfile.mentors.map((mentor) => (
+                <span
+                  key={mentor}
+                  className="rounded-md border border-[#2A3142] bg-[#151A26] px-2 py-0.5 text-[#E6E3DC]"
+                >
+                  {mentor}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          {/* Crônicas Detalhadas de Cada Carnaval da Carreira */}
+          <div className="rounded-xl border border-[#222836] bg-[#10131B] p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="flex items-center gap-1.5 text-sm font-semibold text-[#F7F5F0]">
+                  <Sparkles className="h-4 w-4 text-[#D4AF37]" />
+                  Crônicas Detalhadas de Cada Carnaval ({allSeasons.length})
+                </h4>
+                <p className="mt-0.5 text-[11px] text-[#98A0B3]">
+                  Clique em qualquer temporada para abrir a análise completa de enredo, barracão, notas e impacto na carreira.
+                </p>
+              </div>
+            </div>
+
+            {allSeasons.length === 0 ? (
+              <div className="rounded-lg bg-[#0B0E14] p-4 text-xs text-[#98A0B3]">
+                Pronto para escrever seu primeiro capítulo na avenida na temporada {state.year}. Assim que a apuração encerrar, a crônica detalhada de cada desfile entrará automaticamente neste dossiê.
+              </div>
+            ) : (
+              <div className="space-y-2.5 max-h-[460px] overflow-y-auto pr-1">
+                {allSeasons.map((rec, idx) => {
+                  const st = getStatusDisplay(rec);
+                  const chronKey = `chron_${rec.year}_${rec.schoolId}_${rec.divisionId}`;
+                  const defaultOpen = idx < 2;
+                  const isOpen = expandedSeasonChrons[chronKey] ?? defaultOpen;
+                  const prevRec = allSeasons[idx + 1];
+                  const detailed = buildCarnavalescoSeasonChronicleDetailed(professional, rec, prevRec);
+                  return (
+                    <article
+                      key={chronKey}
+                      className="rounded-xl border border-white/[0.06] bg-[#0B0E14] overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleSeasonChron(chronKey, defaultOpen)}
+                        className="w-full p-3.5 text-left hover:bg-white/[0.02] transition-colors cursor-pointer"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-x-2 text-xs">
+                            <span className="font-mono font-bold text-[#F2D675]">{rec.year}</span>
+                            <span className="font-semibold text-[#F7F5F0]">{rec.schoolName}</span>
+                            <span className="text-[#7B849B]">· {rec.divisionName}</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className={`text-[11px] ${st.colorClass}`}>{st.label}</span>
+                            {isOpen ? (
+                              <ChevronUp className="h-3.5 w-3.5 text-[#7B849B]" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5 text-[#7B849B]" />
+                            )}
+                          </div>
+                        </div>
+                        <div className="mt-1 text-xs font-medium text-[#E6E3DC]">
+                          “{rec.enredoTitle}”
+                        </div>
+                        <p className="mt-1 text-[11px] leading-relaxed text-[#98A0B3]">
+                          {buildCarnavalescoSeasonChronicle(professional, rec)}
+                        </p>
+                      </button>
+
+                      {isOpen && (
+                        <div className="border-t border-white/[0.06] bg-[#0D1018] p-3.5 space-y-3">
+                          <div className="flex flex-wrap gap-2">
+                            {detailed.gradeBadges.map((gb) => (
+                              <span
+                                key={`${chronKey}_${gb.label}`}
+                                className={`rounded-md border px-2 py-0.5 font-mono text-[11px] ${
+                                  gb.gabaritou
+                                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                                    : 'border-[#252B3B] bg-[#131824] text-[#D8DDE8]'
+                                }`}
+                              >
+                                {gb.label}: {gb.avg}
+                                {gb.gabaritou ? ' · 10,0' : ''}
+                                {gb.wonAward ? ' ★' : ''}
+                              </span>
+                            ))}
+                          </div>
+
+                          <div className="space-y-2.5 text-xs leading-relaxed">
+                            <div className="rounded-lg border-l-2 border-[#D4AF37]/70 bg-[#111521] p-2.5">
+                              <div className="text-[10px] font-semibold uppercase tracking-wide text-[#F2D675]">
+                                1. Concepção do Enredo &amp; Bastidores do Barracão
+                              </div>
+                              <p className="mt-1 text-[#D8DDE8]">{detailed.conceptionAndBarracao}</p>
+                            </div>
+                            <div className="rounded-lg border-l-2 border-sky-400/70 bg-[#111521] p-2.5">
+                              <div className="text-[10px] font-semibold uppercase tracking-wide text-sky-300">
+                                2. Raio-X nas Cabines (Enredo · Alegorias · Fantasias)
+                              </div>
+                              <p className="mt-1 text-[#D8DDE8]">{detailed.artisticGradesStory}</p>
+                            </div>
+                            <div className="rounded-lg border-l-2 border-emerald-400/70 bg-[#111521] p-2.5">
+                              <div className="text-[10px] font-semibold uppercase tracking-wide text-emerald-300">
+                                3. Veredito da Apuração &amp; Impacto na Carreira
+                              </div>
+                              <p className="mt-1 text-[#D8DDE8]">{detailed.verdictAndCareerImpact}</p>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : summary.totalSeasons === 0 ? (
         <div className="rounded-xl border border-[#222836] bg-[#10131B] p-6 text-center">
           <p className="text-sm font-medium text-[#F1EFEA]">
             Estreia na temporada {state.year}

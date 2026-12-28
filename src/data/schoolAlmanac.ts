@@ -1019,7 +1019,7 @@ export function buildSchoolAlmanac(school: School, state: GameState): SchoolAlma
   const curated = CURATED_ALMANACS[school.id];
   const currentDiv = state.divisions[school.divisionId];
   const baseTier = currentDiv?.tier ?? 1;
-  const maxTier = school.city === 'RJ' ? 5 : 7;
+  const maxTier = school.city === 'RJ' ? 5 : 8;
   const firstSimYear = state.history.length > 0
     ? Math.min(...state.history.map((h) => h.year))
     : state.year;

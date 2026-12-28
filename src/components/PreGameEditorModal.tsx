@@ -38,6 +38,11 @@ import {
 } from '../data/schoolEmblems';
 import { SchoolCrest } from './SchoolCrest';
 
+function safeNum(raw: string, fallback = 0): number {
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 interface PreGameEditorModalProps {
   state: GameState;
   onApplyState: (nextState: GameState) => void;
@@ -567,7 +572,7 @@ export function PreGameEditorModal({
                       <input
                         type="number"
                         value={selectedSchool.budget}
-                        onChange={(e) => patchSchool(selectedSchool.id, { budget: Number(e.target.value) })}
+                        onChange={(e) => patchSchool(selectedSchool.id, { budget: safeNum(e.target.value, 0) })}
                         className="w-full rounded-lg border border-[#252B3B] bg-[#0D1017] px-3 py-2 font-mono text-[#F1EFEA]"
                       />
                     </label>
@@ -576,7 +581,7 @@ export function PreGameEditorModal({
                       <input
                         type="number"
                         value={selectedSchool.annualRevenue}
-                        onChange={(e) => patchSchool(selectedSchool.id, { annualRevenue: Number(e.target.value) })}
+                        onChange={(e) => patchSchool(selectedSchool.id, { annualRevenue: Math.max(0, safeNum(e.target.value, 0)) })}
                         className="w-full rounded-lg border border-[#252B3B] bg-[#0D1017] px-3 py-2 font-mono text-[#F1EFEA]"
                       />
                     </label>
@@ -589,7 +594,7 @@ export function PreGameEditorModal({
                         value={selectedSchool.prestige}
                         onChange={(e) =>
                           patchSchool(selectedSchool.id, {
-                            prestige: Math.max(1, Math.min(100, Number(e.target.value))),
+                            prestige: Math.max(1, Math.min(100, safeNum(e.target.value, selectedSchool.prestige))),
                           })
                         }
                         className="w-full rounded-lg border border-[#252B3B] bg-[#0D1017] px-3 py-2 font-mono text-[#F1EFEA]"
@@ -604,7 +609,7 @@ export function PreGameEditorModal({
                         value={selectedSchool.community}
                         onChange={(e) =>
                           patchSchool(selectedSchool.id, {
-                            community: Math.max(1, Math.min(100, Number(e.target.value))),
+                            community: Math.max(1, Math.min(100, safeNum(e.target.value, selectedSchool.community))),
                           })
                         }
                         className="w-full rounded-lg border border-[#252B3B] bg-[#0D1017] px-3 py-2 font-mono text-[#F1EFEA]"
@@ -617,7 +622,7 @@ export function PreGameEditorModal({
                         min={0}
                         value={selectedSchool.historicalTitles}
                         onChange={(e) =>
-                          patchSchool(selectedSchool.id, { historicalTitles: Math.max(0, Number(e.target.value)) })
+                          patchSchool(selectedSchool.id, { historicalTitles: Math.max(0, Math.round(safeNum(e.target.value, 0))) })
                         }
                         className="w-full rounded-lg border border-[#252B3B] bg-[#0D1017] px-3 py-2 font-mono text-[#F1EFEA]"
                       />
@@ -629,7 +634,7 @@ export function PreGameEditorModal({
                         min={0}
                         value={selectedSchool.accessTitles}
                         onChange={(e) =>
-                          patchSchool(selectedSchool.id, { accessTitles: Math.max(0, Number(e.target.value)) })
+                          patchSchool(selectedSchool.id, { accessTitles: Math.max(0, Math.round(safeNum(e.target.value, 0))) })
                         }
                         className="w-full rounded-lg border border-[#252B3B] bg-[#0D1017] px-3 py-2 font-mono text-[#F1EFEA]"
                       />
@@ -661,7 +666,7 @@ export function PreGameEditorModal({
                           patchSchool(selectedSchool.id, {
                             infrastructure: {
                               barracaoLevel: selectedSchool.infrastructure?.barracaoLevel ?? 2,
-                              quadraLevel: Math.max(1, Math.min(5, Number(e.target.value))),
+                              quadraLevel: Math.max(1, Math.min(5, Math.round(safeNum(e.target.value, 2)))),
                               socioTorcedorLevel: selectedSchool.infrastructure?.socioTorcedorLevel ?? 0,
                               socioMembers: selectedSchool.infrastructure?.socioMembers ?? 0,
                             },
@@ -680,7 +685,7 @@ export function PreGameEditorModal({
                         onChange={(e) =>
                           patchSchool(selectedSchool.id, {
                             infrastructure: {
-                              barracaoLevel: Math.max(1, Math.min(5, Number(e.target.value))),
+                              barracaoLevel: Math.max(1, Math.min(5, Math.round(safeNum(e.target.value, 2)))),
                               quadraLevel: selectedSchool.infrastructure?.quadraLevel ?? 2,
                               socioTorcedorLevel: selectedSchool.infrastructure?.socioTorcedorLevel ?? 0,
                               socioMembers: selectedSchool.infrastructure?.socioMembers ?? 0,
@@ -702,7 +707,7 @@ export function PreGameEditorModal({
                             infrastructure: {
                               barracaoLevel: selectedSchool.infrastructure?.barracaoLevel ?? 2,
                               quadraLevel: selectedSchool.infrastructure?.quadraLevel ?? 2,
-                              socioTorcedorLevel: Math.max(0, Math.min(5, Number(e.target.value))),
+                              socioTorcedorLevel: Math.max(0, Math.min(5, Math.round(safeNum(e.target.value, 0)))),
                               socioMembers: selectedSchool.infrastructure?.socioMembers ?? 0,
                             },
                           })
@@ -846,7 +851,7 @@ export function PreGameEditorModal({
                       max={99}
                       value={selectedPro.overall}
                       onChange={(e) =>
-                        patchPro(selectedPro.id, { overall: Math.max(40, Math.min(99, Number(e.target.value))) })
+                        patchPro(selectedPro.id, { overall: Math.max(40, Math.min(99, Math.round(safeNum(e.target.value, selectedPro.overall)))) })
                       }
                       className="w-full rounded-lg border border-[#252B3B] bg-[#0D1017] px-3 py-2 font-mono text-[#F1EFEA]"
                     />
@@ -860,7 +865,7 @@ export function PreGameEditorModal({
                       value={selectedPro.reputation ?? selectedPro.overall}
                       onChange={(e) =>
                         patchPro(selectedPro.id, {
-                          reputation: Math.max(20, Math.min(100, Number(e.target.value))),
+                          reputation: Math.max(20, Math.min(100, Math.round(safeNum(e.target.value, selectedPro.reputation ?? selectedPro.overall)))),
                         })
                       }
                       className="w-full rounded-lg border border-[#252B3B] bg-[#0D1017] px-3 py-2 font-mono text-[#F1EFEA]"
@@ -872,7 +877,7 @@ export function PreGameEditorModal({
                       type="number"
                       min={10000}
                       value={selectedPro.salary}
-                      onChange={(e) => patchPro(selectedPro.id, { salary: Number(e.target.value) })}
+                      onChange={(e) => patchPro(selectedPro.id, { salary: Math.max(10000, safeNum(e.target.value, selectedPro.salary)) })}
                       className="w-full rounded-lg border border-[#252B3B] bg-[#0D1017] px-3 py-2 font-mono text-[#F1EFEA]"
                     />
                   </label>
@@ -883,7 +888,7 @@ export function PreGameEditorModal({
                       min={0}
                       max={10}
                       value={selectedPro.contractYears}
-                      onChange={(e) => patchPro(selectedPro.id, { contractYears: Number(e.target.value) })}
+                      onChange={(e) => patchPro(selectedPro.id, { contractYears: Math.max(0, Math.min(10, Math.round(safeNum(e.target.value, selectedPro.contractYears)))) })}
                       className="w-full rounded-lg border border-[#252B3B] bg-[#0D1017] px-3 py-2 font-mono text-[#F1EFEA]"
                     />
                   </label>
@@ -949,50 +954,78 @@ export function PreGameEditorModal({
                     className="w-full rounded-lg border border-[#252B3B] bg-[#0D1017] px-3 py-2 text-[#F1EFEA]"
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="text-[#98A0B3]">Vagas que Sobem</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={6}
-                    value={selectedDiv.regulation.promotionCount}
-                    onChange={(e) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        divisions: {
-                          ...prev.divisions,
-                          [selectedDiv.id]: {
-                            ...selectedDiv,
-                            regulation: { ...selectedDiv.regulation, promotionCount: Number(e.target.value) },
-                          },
-                        },
-                      }))
-                    }
-                    className="w-full rounded-lg border border-[#252B3B] bg-[#0D1017] px-3 py-2 font-mono text-[#F1EFEA]"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="text-[#98A0B3]">Vagas que Caem</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={6}
-                    value={selectedDiv.regulation.relegationCount}
-                    onChange={(e) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        divisions: {
-                          ...prev.divisions,
-                          [selectedDiv.id]: {
-                            ...selectedDiv,
-                            regulation: { ...selectedDiv.regulation, relegationCount: Number(e.target.value) },
-                          },
-                        },
-                      }))
-                    }
-                    className="w-full rounded-lg border border-[#252B3B] bg-[#0D1017] px-3 py-2 font-mono text-[#F1EFEA]"
-                  />
-                </label>
+                {(() => {
+                  const selectedDivSchoolCount = Object.values(draft.schools).filter(
+                    (s) => s.divisionId === selectedDiv.id
+                  ).length;
+                  const isBottomDiv = selectedDiv.tier === (selectedDiv.city === 'RJ' ? 5 : 8);
+                  const maxPromo = selectedDiv.tier === 1 ? 0 : selectedDivSchoolCount <= 12 ? 1 : 6;
+                  const maxRel = isBottomDiv ? 0 : selectedDivSchoolCount <= 12 ? 1 : 6;
+                  return (
+                    <>
+                      <label className="space-y-1">
+                        <span className="text-[#98A0B3]">
+                          Vagas que Sobem{' '}
+                          {selectedDivSchoolCount <= 12 ? '(máx 1 · ≤ 12 escolas)' : '(13+ escolas)'}
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={maxPromo}
+                          value={
+                            selectedDiv.tier === 1
+                              ? 0
+                              : Math.min(maxPromo, selectedDiv.regulation.promotionCount)
+                          }
+                          onChange={(e) => {
+                            const val = Math.max(0, Math.min(maxPromo, Math.round(safeNum(e.target.value, 0))));
+                            setDraft((prev) => ({
+                              ...prev,
+                              divisions: {
+                                ...prev.divisions,
+                                [selectedDiv.id]: {
+                                  ...selectedDiv,
+                                  regulation: { ...selectedDiv.regulation, promotionCount: val },
+                                },
+                              },
+                            }));
+                          }}
+                          className="w-full rounded-lg border border-[#252B3B] bg-[#0D1017] px-3 py-2 font-mono text-[#F1EFEA]"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[#98A0B3]">
+                          Vagas que Caem{' '}
+                          {isBottomDiv
+                            ? '(última divisão)'
+                            : selectedDivSchoolCount <= 12
+                              ? '(máx 1 · ≤ 12 escolas)'
+                              : '(13+ escolas)'}
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={maxRel}
+                          value={Math.min(maxRel, selectedDiv.regulation.relegationCount)}
+                          onChange={(e) => {
+                            const val = Math.max(0, Math.min(maxRel, Math.round(safeNum(e.target.value, 0))));
+                            setDraft((prev) => ({
+                              ...prev,
+                              divisions: {
+                                ...prev.divisions,
+                                [selectedDiv.id]: {
+                                  ...selectedDiv,
+                                  regulation: { ...selectedDiv.regulation, relegationCount: val },
+                                },
+                              },
+                            }));
+                          }}
+                          className="w-full rounded-lg border border-[#252B3B] bg-[#0D1017] px-3 py-2 font-mono text-[#F1EFEA]"
+                        />
+                      </label>
+                    </>
+                  );
+                })()}
                 <label className="space-y-1">
                   <span className="text-[#98A0B3]">Jurados por Quesito (3–5)</span>
                   <input
@@ -1009,7 +1042,7 @@ export function PreGameEditorModal({
                             ...selectedDiv,
                             regulation: {
                               ...selectedDiv.regulation,
-                              judgeCount: Math.max(3, Math.min(5, Number(e.target.value))),
+                              judgeCount: Math.max(3, Math.min(5, Math.round(safeNum(e.target.value, 4)))),
                             },
                           },
                         },
@@ -1034,7 +1067,7 @@ export function PreGameEditorModal({
                             ...selectedDiv,
                             regulation: {
                               ...selectedDiv.regulation,
-                              paradeNights: Math.max(1, Math.min(4, Number(e.target.value))),
+                              paradeNights: Math.max(1, Math.min(4, Math.round(safeNum(e.target.value, 2)))),
                             },
                           },
                         },
@@ -1118,7 +1151,7 @@ export function PreGameEditorModal({
                           ...prev,
                           patrons: {
                             ...prev.patrons!,
-                            [selectedPatron.id]: { ...selectedPatron, fortune: Number(e.target.value) },
+                            [selectedPatron.id]: { ...selectedPatron, fortune: Math.max(0, safeNum(e.target.value, selectedPatron.fortune)) },
                           },
                         }))
                       }
@@ -1139,7 +1172,7 @@ export function PreGameEditorModal({
                             ...prev.patrons!,
                             [selectedPatron.id]: {
                               ...selectedPatron,
-                              riskAppetite: Math.max(1, Math.min(100, Number(e.target.value))),
+                              riskAppetite: Math.max(1, Math.min(100, Math.round(safeNum(e.target.value, selectedPatron.riskAppetite)))),
                             },
                           },
                         }))
@@ -1164,7 +1197,7 @@ export function PreGameEditorModal({
                     max={2100}
                     value={draft.year}
                     onChange={(e) =>
-                      setDraft((prev) => ({ ...prev, year: Math.max(2027, Number(e.target.value)) }))
+                      setDraft((prev) => ({ ...prev, year: Math.max(2027, Math.min(2100, Math.round(safeNum(e.target.value, prev.year)))) }))
                     }
                     className="w-36 rounded-lg border border-[#252B3B] bg-[#0D1017] px-3 py-2 font-mono text-[#F1EFEA]"
                   />

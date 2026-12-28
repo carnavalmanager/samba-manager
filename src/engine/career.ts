@@ -41,6 +41,152 @@ export function getEffectivePlayerRole(state: GameState): PlayerRole {
   return 'president';
 }
 
+export interface CarnavalescoContractRuleCheck {
+  allowed: boolean;
+  isContractExpired: boolean;
+  yearsRemaining: number;
+  reason?: string;
+}
+
+/**
+ * Regra oficial de permanência contratual dos carnavalescos (JOGADOR e IA):
+ * - Ao assinar um contrato, o carnavalesco só pode sair da escola após o fim da apuração
+ *   (`phase === 'offseason'`) OU quando o tempo contratual chegar ao fim.
+ * - Durante `preparation` ou `apuracao`, qualquer saída/rescisão/aliciamento com contrato ativo é bloqueada.
+ */
+export function canCarnavalescoLeaveSchool(
+  state: GameState,
+  pro?: Professional | null,
+  career?: CarnavalescoCareer | null
+): CarnavalescoContractRuleCheck {
+  // Modo Jogador Carnavalesco
+  if (career) {
+    if (career.isDismissed || career.isFreeAgent || !state.playerSchoolId) {
+      return { allowed: true, isContractExpired: true, yearsRemaining: 0 };
+    }
+    const endYear = career.contractEndYear ?? state.year;
+    const isOffseason = state.phase === 'offseason';
+    const yearsAfterThisSeason = Math.max(0, endYear - state.year);
+    const isContractExpired = isOffseason
+      ? state.year >= endYear
+      : state.year > endYear;
+
+    if (!isOffseason && !isContractExpired) {
+      return {
+        allowed: false,
+        isContractExpired: false,
+        yearsRemaining: yearsAfterThisSeason + 1,
+        reason: `Contrato em vigor até ${endYear}: você só pode deixar a escola após o fim da apuração de ${state.year} ou o término do vínculo contratual.`,
+      };
+    }
+    return {
+      allowed: true,
+      isContractExpired,
+      yearsRemaining: isOffseason ? yearsAfterThisSeason : yearsAfterThisSeason + 1,
+    };
+  }
+
+  // Profissional Carnavalesco (IA ou contratado pelo Presidente)
+  if (!pro || pro.role !== 'carnavalesco' || !pro.schoolId || pro.contractYears <= 0) {
+    return { allowed: true, isContractExpired: true, yearsRemaining: 0 };
+  }
+
+  const isOffseason = state.phase === 'offseason';
+  const isContractExpired = isOffseason ? pro.contractYears <= 1 : pro.contractYears <= 0;
+  const remaining = isOffseason ? Math.max(0, pro.contractYears - 1) : pro.contractYears;
+
+  if (!isOffseason) {
+    return {
+      allowed: false,
+      isContractExpired: false,
+      yearsRemaining: remaining,
+      reason: `${pro.name} tem contrato ativo (${pro.contractYears} ${pro.contractYears === 1 ? 'temporada' : 'temporadas'}). Carnavalescos só podem sair da escola após o fim da apuração ou término do contrato.`,
+    };
+  }
+
+  return {
+    allowed: true,
+    isContractExpired,
+    yearsRemaining: remaining,
+  };
+}
+
+/**
+ * Regra oficial de renovação de carnavalescos (JOGADOR e IA):
+ * - A escola SÓ pode solicitar/propor renovação quando o contrato chegar ao fim.
+ */
+export function canSchoolRequestCarnavalescoRenewal(
+  state: GameState,
+  pro?: Professional | null,
+  career?: CarnavalescoCareer | null
+): CarnavalescoContractRuleCheck {
+  if (career) {
+    if (career.isDismissed || career.isFreeAgent || !state.playerSchoolId) {
+      return {
+        allowed: false,
+        isContractExpired: true,
+        yearsRemaining: 0,
+        reason: 'Sem contrato ativo com a escola para renovação.',
+      };
+    }
+    const endYear = career.contractEndYear ?? state.year;
+    const isOffseason = state.phase === 'offseason';
+    const yearsAfterThisSeason = Math.max(0, endYear - state.year);
+    const atContractEnd = isOffseason && state.year >= endYear;
+    if (!atContractEnd) {
+      const rem = isOffseason ? yearsAfterThisSeason : yearsAfterThisSeason + 1;
+      return {
+        allowed: false,
+        isContractExpired: false,
+        yearsRemaining: rem,
+        reason: `A renovação só será solicitada ao término do contrato em ${endYear} (restam ${rem} ${rem === 1 ? 'temporada' : 'temporadas'}).`,
+      };
+    }
+    return { allowed: true, isContractExpired: true, yearsRemaining: 0 };
+  }
+
+  if (!pro || pro.role !== 'carnavalesco' || !pro.schoolId) {
+    return { allowed: true, isContractExpired: true, yearsRemaining: 0 };
+  }
+
+  const isOffseason = state.phase === 'offseason';
+  // Se o carnavalesco acabou de assinar ou renovar nesta mesma entressafra, o novo contrato ainda não começou a vencer!
+  if (isOffseason && pro.renewedInYear === state.year && pro.contractYears >= 1) {
+    return {
+      allowed: false,
+      isContractExpired: false,
+      yearsRemaining: pro.contractYears,
+      reason: `Contrato já firmado/renovado nesta entressafra (${pro.contractYears} ${pro.contractYears === 1 ? 'temporada' : 'temporadas'} pela frente).`,
+    };
+  }
+  // Na offseason (pós-apuração, antes da virada de ano), contractYears <= 1 significa último ano concluído!
+  // Em qualquer fase, contractYears <= 0 significa contrato vencido.
+  const atContractEnd = pro.contractYears <= 0 || (isOffseason && pro.contractYears <= 1);
+  const rem = isOffseason ? Math.max(0, pro.contractYears - 1) : pro.contractYears;
+  if (!atContractEnd) {
+    return {
+      allowed: false,
+      isContractExpired: false,
+      yearsRemaining: rem,
+      reason: `Renovação de carnavalesco só pode ser solicitada quando o contrato chegar ao fim (restam ${rem} ${rem === 1 ? 'temporada' : 'temporadas'}).`,
+    };
+  }
+  return { allowed: true, isContractExpired: true, yearsRemaining: 0 };
+}
+
+/** Relevância resumida da escola (0..100) usada nas decisões de renovação e carreira de carnavalescos. */
+function computeCareerSchoolRelevance(school: School, div?: Division): number {
+  const tierPts = div ? Math.max(2, (6 - div.tier) * 4.2) : 8;
+  const titlesPts = Math.min(20, school.historicalTitles * 2.5 + school.accessTitles * 0.7);
+  const raw =
+    school.prestige * 0.48 +
+    school.community * 0.16 +
+    titlesPts +
+    tierPts +
+    (school.patronId ? 4 : 0);
+  return Math.max(18, Math.min(100, Math.round(raw)));
+}
+
 export function createPresidency(schoolId: string, year: number): PresidencyState {
   return {
     schoolId,
@@ -247,7 +393,11 @@ export function syncPlayerCarnavalescoOwnership(state: GameState): GameState {
       }
     }
 
-    const expectedYears = Math.max(1, Math.min(5, (career.contractEndYear ?? state.year) - state.year + 1));
+    const effectiveStartYear = state.phase === 'offseason' ? state.year + 1 : state.year;
+    const expectedYears = Math.max(
+      1,
+      Math.min(5, (career.contractEndYear ?? effectiveStartYear) - effectiveStartYear + 1)
+    );
     if (!existingPlayerPro) {
       nextPros[proId] = {
         id: proId,
@@ -520,83 +670,139 @@ export function evaluateCareerAfterSeason(state: GameState): GameState {
 
       nextVisibility = verdict.nextVisibility;
       visibilityTrend = verdict.visibilityTrend;
+      const contractAtEnd = contractYearsRemaining <= 0;
 
       if (verdict.outcome === 'renewal_offer') {
-        const currentSal = Math.max(career.salary, baseMarketSalary * 0.85);
-        const raisePct =
-          res.rank === 1
-            ? 20
-            : perf.basis === 'both'
-              ? 14
+        if (!contractAtEnd) {
+          // Regra contratual: a escola SÓ solicita renovação quando o contrato chegar ao fim!
+          renewalOutcomeNote = `Diretoria satisfeita com o ${res.rank}º lugar (${perf.quesitoSummary}). Seu contrato segue vigente até ${career.contractEndYear} (${contractYearsRemaining} ${contractYearsRemaining === 1 ? 'temporada restante' : 'temporadas restantes'}) — a renovação só será solicitada ao término do vínculo.`;
+          nextNews.unshift({
+            id: `news_keep_contract_player_${state.year}_${school.id}`,
+            year: state.year,
+            city: school.city,
+            type: 'signing',
+            headline: `${school.shortName} prestigia ${career.name} e cumpre contrato até ${career.contractEndYear}`,
+            detail: `Após ${res.rank}º lugar (${perf.quesitoSummary}), a diretoria manteve o vínculo vigente e só discutirá renovação no último ano de contrato.`,
+          });
+        } else {
+          const currentSal = Math.max(career.salary, baseMarketSalary * 0.85);
+          const raisePct =
+            res.rank === 1
+              ? 20
+              : perf.basis === 'both'
+                ? 14
+                : perf.basis === 'overall_result'
+                  ? 9
+                  : 11;
+          const maxSchoolCap = Math.max(currentSal * 1.12, div.baseBudget * 0.18);
+          const proposedSalary = Math.min(
+            Math.round(maxSchoolCap / 1000) * 1000,
+            Math.max(
+              baseMarketSalary,
+              Math.round((currentSal * (1 + raisePct / 100)) / 1000) * 1000
+            )
+          );
+          const actualDeltaPct = Math.round(
+            ((proposedSalary - career.salary) / Math.max(1, career.salary)) * 100
+          );
+          const contractYears =
+            res.rank === 1 || perf.quesitoAvgTenths >= 99.6
+              ? 3
+              : perf.basis === 'both'
+                ? 2
+                : 1 + (perf.strongQuesitos ? 1 : 0);
+
+          const basisText =
+            perf.basis === 'both'
+              ? `pelo excelente ${res.rank}º lugar geral e pelas grandes notas nos seus quesitos (${perf.quesitoSummary})`
               : perf.basis === 'overall_result'
-                ? 9
-                : 11;
-        const maxSchoolCap = Math.max(currentSal * 1.12, div.baseBudget * 0.18);
-        const proposedSalary = Math.min(
-          Math.round(maxSchoolCap / 1000) * 1000,
-          Math.max(
-            baseMarketSalary,
-            Math.round((currentSal * (1 + raisePct / 100)) / 1000) * 1000
-          )
-        );
-        const actualDeltaPct = Math.round(
-          ((proposedSalary - career.salary) / Math.max(1, career.salary)) * 100
-        );
-        const contractYears =
-          res.rank === 1 || perf.quesitoAvgTenths >= 99.6
-            ? 3
-            : perf.basis === 'both'
-              ? 2
-              : 1 + (perf.strongQuesitos ? 1 : 0);
+                ? `pelo forte resultado geral da escola (${res.rank}º de ${results.length} no ${div.shortName})`
+                : `pelas ótimas notas dos quesitos sob sua responsabilidade (${perf.quesitoSummary}), mesmo com o ${res.rank}º lugar geral`;
 
-        const basisText =
-          perf.basis === 'both'
-            ? `pelo excelente ${res.rank}º lugar geral e pelas grandes notas nos seus quesitos (${perf.quesitoSummary})`
-            : perf.basis === 'overall_result'
-              ? `pelo forte resultado geral da escola (${res.rank}º de ${results.length} no ${div.shortName})`
-              : `pelas ótimas notas dos quesitos sob sua responsabilidade (${perf.quesitoSummary}), mesmo com o ${res.rank}º lugar geral`;
-
-        pendingRenewalOffer = {
-          id: `ren_player_${state.year}_${school.id}`,
-          year: state.year,
-          schoolId: school.id,
-          schoolName: school.shortName,
-          divisionId: div.id,
-          divisionName: div.shortName,
-          proposedSalary,
-          previousSalary: career.salary,
-          salaryDeltaPct: actualDeltaPct,
-          contractYears,
-          basis: perf.basis ?? 'overall_result',
-          overallRank: res.rank,
-          totalSchools: results.length,
-          quesitoAvgTenths: perf.quesitoAvgTenths,
-          enredoAvgTenths: perf.enredoAvgTenths,
-          alegoriasAvgTenths: perf.alegoriasAvgTenths,
-          fantasiasAvgTenths: perf.fantasiasAvgTenths,
-          quesitoSummary: perf.quesitoSummary,
-          rationale: `A diretoria da ${school.shortName} formalizou proposta de renovação por ${contractYears} ${contractYears === 1 ? 'ano' : 'anos'} ${basisText}.`,
-          status: 'pending',
-        };
-        renewalOutcomeNote = pendingRenewalOffer.rationale;
-        nextNews.unshift({
-          id: `news_ren_offer_player_${state.year}_${school.id}`,
-          year: state.year,
-          city: school.city,
-          type: 'signing',
-          headline: `${school.shortName} oferece renovação a ${career.name} após apuração de ${state.year}`,
-          detail: pendingRenewalOffer.rationale,
-        });
+          pendingRenewalOffer = {
+            id: `ren_player_${state.year}_${school.id}`,
+            year: state.year,
+            schoolId: school.id,
+            schoolName: school.shortName,
+            divisionId: div.id,
+            divisionName: div.shortName,
+            proposedSalary,
+            previousSalary: career.salary,
+            salaryDeltaPct: actualDeltaPct,
+            contractYears,
+            basis: perf.basis ?? 'overall_result',
+            overallRank: res.rank,
+            totalSchools: results.length,
+            quesitoAvgTenths: perf.quesitoAvgTenths,
+            enredoAvgTenths: perf.enredoAvgTenths,
+            alegoriasAvgTenths: perf.alegoriasAvgTenths,
+            fantasiasAvgTenths: perf.fantasiasAvgTenths,
+            quesitoSummary: perf.quesitoSummary,
+            rationale: `Com o término do seu contrato em ${state.year}, a diretoria da ${school.shortName} solicitou renovação por ${contractYears} ${contractYears === 1 ? 'ano' : 'anos'} ${basisText}.`,
+            status: 'pending',
+          };
+          renewalOutcomeNote = pendingRenewalOffer.rationale;
+          nextNews.unshift({
+            id: `news_ren_offer_player_${state.year}_${school.id}`,
+            year: state.year,
+            city: school.city,
+            type: 'signing',
+            headline: `Fim de contrato: ${school.shortName} solicita renovação com ${career.name}`,
+            detail: pendingRenewalOffer.rationale,
+          });
+        }
       } else if (verdict.outcome === 'keep_under_watch') {
-        renewalOutcomeNote = verdict.reason;
-        nextNews.unshift({
-          id: `news_watch_player_${state.year}_${school.id}`,
-          year: state.year,
-          city: school.city,
-          type: 'regulation',
-          headline: `${school.shortName} mantém ${career.name} sob cobrança após ${res.rank}º lugar`,
-          detail: verdict.reason,
-        });
+        if (contractAtEnd) {
+          // Contrato chegou ao fim sob observação: diretoria oferece 1 ano curto sem aumento (ou jogador pode recusar e ouvir o mercado)
+          const proposedSalary = Math.max(
+            18000,
+            Math.round((career.salary * (perf.decentQuesitos ? 1.0 : 0.94)) / 1000) * 1000
+          );
+          const actualDeltaPct = Math.round(
+            ((proposedSalary - career.salary) / Math.max(1, career.salary)) * 100
+          );
+          pendingRenewalOffer = {
+            id: `ren_player_watch_${state.year}_${school.id}`,
+            year: state.year,
+            schoolId: school.id,
+            schoolName: school.shortName,
+            divisionId: div.id,
+            divisionName: div.shortName,
+            proposedSalary,
+            previousSalary: career.salary,
+            salaryDeltaPct: actualDeltaPct,
+            contractYears: 1,
+            basis: 'overall_result',
+            overallRank: res.rank,
+            totalSchools: results.length,
+            quesitoAvgTenths: perf.quesitoAvgTenths,
+            enredoAvgTenths: perf.enredoAvgTenths,
+            alegoriasAvgTenths: perf.alegoriasAvgTenths,
+            fantasiasAvgTenths: perf.fantasiasAvgTenths,
+            quesitoSummary: perf.quesitoSummary,
+            rationale: `Seu contrato encerrou em ${state.year}. Apesar da cobrança após o ${res.rank}º lugar (${perf.quesitoSummary}), a presidência da ${school.shortName} propôs um voto de confiança de 1 ano para novo ciclo.`,
+            status: 'pending',
+          };
+          renewalOutcomeNote = pendingRenewalOffer.rationale;
+          nextNews.unshift({
+            id: `news_watch_ren_player_${state.year}_${school.id}`,
+            year: state.year,
+            city: school.city,
+            type: 'regulation',
+            headline: `Fim de contrato: ${school.shortName} oferece renovação curta de 1 ano sob pressão a ${career.name}`,
+            detail: pendingRenewalOffer.rationale,
+          });
+        } else {
+          renewalOutcomeNote = `${verdict.reason} Vínculo atual segue válido até ${career.contractEndYear} (sem renovação antecipada).`;
+          nextNews.unshift({
+            id: `news_watch_player_${state.year}_${school.id}`,
+            year: state.year,
+            city: school.city,
+            type: 'regulation',
+            headline: `${school.shortName} mantém ${career.name} sob cobrança até o fim do contrato (${career.contractEndYear})`,
+            detail: verdict.reason,
+          });
+        }
       } else {
         // Demissão (por desempenho ruim OU demissão contextual surpreendente mesmo após bom resultado!)
         isDismissed = true;
@@ -1243,21 +1449,32 @@ export function processPostApuracaoAiCarnavalescoRenewals(state: GameState): Gam
                 : 0;
       const nextRep = Math.max(25, Math.min(100, (carn.reputation ?? carn.overall) + repDelta));
 
-      if (verdict.outcome === 'renewal_offer') {
-        const shouldProposeNow =
-          carn.contractYears <= 1 ||
-          res.rank === 1 ||
-          perf.basis === 'both' ||
-          perf.quesitoAvgTenths >= 99.3;
+      const contractAtEnd = carn.contractYears <= 1;
+      const schoolRelevance = computeCareerSchoolRelevance(school, div);
 
-        if (!shouldProposeNow) {
+      if (verdict.outcome === 'renewal_offer') {
+        // REGRA CONTRATUAL: a escola SÓ solicita renovação quando o contrato chegar ao fim!
+        if (!contractAtEnd) {
+          const remainingAfterSeason = Math.max(1, carn.contractYears - 1);
+          const nextAffinity =
+            perf.basis === 'both' && !hasAffinity && Math.random() < 0.25
+              ? [...carn.affinitySchoolIds, school.id]
+              : carn.affinitySchoolIds;
+          const externalBuzz =
+            verdict.nextVisibility >= 76 && schoolRelevance < 80
+              ? Math.min(3, (carn.competingInterestCount ?? 0) + (perf.gabaritouCount >= 1 ? 2 : 1))
+              : carn.competingInterestCount ?? 0;
+
           nextPros[carn.id] = {
             ...carn,
             reputation: nextRep,
             marketVisibility: verdict.nextVisibility,
             visibilityTrend: verdict.visibilityTrend,
+            affinitySchoolIds: nextAffinity,
+            competingInterestCount: externalBuzz,
             lastQuesitoNote: perf.quesitoSummary,
             lastResultLabel: `${res.rank}º · ${div.shortName} (${state.year})`,
+            lastDecisionSummary: `Aprovado(a) após ${res.rank}º lugar (${perf.quesitoSummary}); segue cumprindo contrato vigente (${remainingAfterSeason} ${remainingAfterSeason === 1 ? 'temporada restante' : 'temporadas restantes'}) — renovação apenas ao término do vínculo.`,
           };
           continue;
         }
@@ -1281,13 +1498,17 @@ export function processPostApuracaoAiCarnavalescoRenewals(state: GameState): Gam
               ? 2
               : 1 + (Math.random() < 0.55 ? 1 : 0);
 
-        // Carnavalesco em alta em escola menor pode recusar renovação para aceitar escola maior!
+        // Decisão inteligente e viva ao fim do contrato: carnavalesco em alta pesa a RELEVÂNCIA da escola!
+        // Escolas gigantes/altamente relevantes seguram seus carnavalescos com facilidade;
+        // escolas menos relevantes sofrem mais risco de o destaque recusar renovação para ouvir propostas maiores.
+        const relevanceHoldFactor =
+          schoolRelevance >= 84 ? 0.08 : schoolRelevance >= 72 ? 0.22 : schoolRelevance >= 58 ? 0.42 : 0.58;
         const wantsBiggerStage =
-          div.tier >= 2 &&
-          verdict.nextVisibility >= 74 &&
-          (perf.strongQuesitos || res.rank <= 2) &&
+          verdict.nextVisibility >= 72 &&
+          (perf.strongQuesitos || res.rank <= 3) &&
+          schoolRelevance < 84 &&
           !hasAffinity &&
-          Math.random() < 0.38;
+          Math.random() < relevanceHoldFactor;
 
         if (!wantsBiggerStage && proposedSalary <= maxSalaryCap * 1.05) {
           const basisLabel =
@@ -1314,7 +1535,7 @@ export function processPostApuracaoAiCarnavalescoRenewals(state: GameState): Gam
             affinitySchoolIds: nextAffinity,
             lastQuesitoNote: perf.quesitoSummary,
             lastResultLabel: `${res.rank}º · ${div.shortName} (${state.year})`,
-            lastDecisionSummary: `Renovou pós-apuração por ${termYears}a ${basisLabel}.`,
+            lastDecisionSummary: `Fim de contrato: renovou por ${termYears}a ${basisLabel}.`,
           };
 
           addedChanges.push({
@@ -1329,7 +1550,7 @@ export function processPostApuracaoAiCarnavalescoRenewals(state: GameState): Gam
             reason: 'renewal',
             previousName: carn.name,
             newName: carn.name,
-            summary: `Carnavalesco(a): ${carn.name} renovou pós-apuração (${termYears}a) ${basisLabel}.`,
+            summary: `Carnavalesco(a): ${carn.name} renovou ao término do contrato (${termYears}a) ${basisLabel}.`,
           });
 
           if (div.tier <= 2 && (res.rank <= 3 || perf.basis === 'quesito_grades')) {
@@ -1338,8 +1559,8 @@ export function processPostApuracaoAiCarnavalescoRenewals(state: GameState): Gam
               year: state.year,
               city: school.city,
               type: 'signing',
-              headline: `${school.shortName} renova com ${carn.name} logo após a apuração`,
-              detail: `Vínculo ampliado por ${termYears} ${termYears === 1 ? 'ano' : 'anos'} ${basisLabel}.`,
+              headline: `Fim de contrato: ${school.shortName} renova com ${carn.name}`,
+              detail: `Ao término do vínculo, renovou por ${termYears} ${termYears === 1 ? 'ano' : 'anos'} ${basisLabel}.`,
             });
           }
         } else {
@@ -1348,19 +1569,33 @@ export function processPostApuracaoAiCarnavalescoRenewals(state: GameState): Gam
             reputation: nextRep,
             marketVisibility: verdict.nextVisibility,
             visibilityTrend: verdict.visibilityTrend,
+            schoolId: null,
             contractYears: 0,
             lastQuesitoNote: perf.quesitoSummary,
             lastResultLabel: `${res.rank}º · ${div.shortName} (${state.year})`,
-            lastDecisionSummary: `Recusou renovação da ${school.shortName} em alta no mercado (${verdict.nextVisibility}/100) para ouvir propostas maiores.`,
+            lastDecisionSummary: `Encerrou contrato com a ${school.shortName} em alta no mercado (${verdict.nextVisibility}/100) para ouvir propostas de escolas mais relevantes.`,
           };
-          if (div.tier <= 2) {
+          addedChanges.push({
+            id: `chg_ai_carn_exp_${state.year}_${school.id}_${carn.id}`,
+            year: state.year,
+            city: school.city,
+            divisionId: school.divisionId,
+            schoolId: school.id,
+            schoolName: school.shortName,
+            type: 'staff',
+            role: 'carnavalesco',
+            reason: 'release',
+            previousName: carn.name,
+            summary: `Carnavalesco(a): fim de contrato — ${carn.name} recusou renovação na ${school.shortName} para ouvir escolas de maior relevância.`,
+          });
+          if (div.tier <= 2 || verdict.nextVisibility >= 76) {
             addedNews.push({
               id: `news_ai_carn_test_${state.year}_${school.id}_${carn.id}`,
               year: state.year,
               city: school.city,
               type: 'release',
-              headline: `${carn.name} recusa renovação na ${school.shortName} e fica valorizado(a) no mercado`,
-              detail: `Com visibilidade ${verdict.nextVisibility}/100 após ${perf.quesitoSummary}, o(a) carnavalesco(a) busca voos maiores.`,
+              headline: `Fim de contrato: ${carn.name} deixa a ${school.shortName} valorizado(a) no mercado`,
+              detail: `Com visibilidade ${verdict.nextVisibility}/100 após ${perf.quesitoSummary}, o(a) carnavalesco(a) recusou renovação visando escolas mais relevantes.`,
             });
           }
         }
@@ -1393,8 +1628,8 @@ export function processPostApuracaoAiCarnavalescoRenewals(state: GameState): Gam
           reason: 'dismissal',
           previousName: carn.name,
           summary: isContextual
-            ? `Carnavalesco(a): demissão surpreendente de ${carn.name} mesmo após ${res.rank}º lugar (${verdict.shortTag}).`
-            : `Carnavalesco(a): ${carn.name} dispensado(a) após ${res.rank}º lugar (${perf.quesitoSummary}).`,
+            ? `Carnavalesco(a): demissão surpreendente pós-apuração de ${carn.name} mesmo após ${res.rank}º lugar (${verdict.shortTag}).`
+            : `Carnavalesco(a): ${carn.name} dispensado(a) pós-apuração após ${res.rank}º lugar (${perf.quesitoSummary}).`,
         });
         if (div.tier <= 2 || carn.overall >= 82 || isContextual) {
           addedNews.push({
@@ -1403,22 +1638,79 @@ export function processPostApuracaoAiCarnavalescoRenewals(state: GameState): Gam
             city: school.city,
             type: 'release',
             headline: isContextual
-              ? `Surpresa no barracão: ${school.shortName} demite ${carn.name} mesmo após ${res.rank}º lugar`
+              ? `Surpresa pós-apuração: ${school.shortName} demite ${carn.name} mesmo após ${res.rank}º lugar`
               : `${school.shortName} desliga ${carn.name} após apuração de ${state.year}`,
             detail: verdict.reason,
           });
         }
       } else {
         // keep_under_watch
-        nextPros[carn.id] = {
-          ...carn,
-          reputation: nextRep,
-          marketVisibility: verdict.nextVisibility,
-          visibilityTrend: verdict.visibilityTrend,
-          lastQuesitoNote: perf.quesitoSummary,
-          lastResultLabel: `${res.rank}º · ${div.shortName} (${state.year})`,
-          lastDecisionSummary: verdict.reason,
-        };
+        if (contractAtEnd) {
+          // Contrato chegou ao fim sob observação: diretoria pode oferecer 1 ano curto ou encerrar ciclo amigavelmente
+          const shortExtendChance = hasAffinity ? 0.62 : perf.decentQuesitos ? 0.44 : 0.22;
+          if (Math.random() < shortExtendChance && carn.salary <= maxSalaryCap) {
+            nextPros[carn.id] = {
+              ...carn,
+              reputation: nextRep,
+              marketVisibility: verdict.nextVisibility,
+              visibilityTrend: verdict.visibilityTrend,
+              contractYears: 1,
+              renewedInYear: state.year,
+              lastQuesitoNote: perf.quesitoSummary,
+              lastResultLabel: `${res.rank}º · ${div.shortName} (${state.year})`,
+              lastDecisionSummary: `Fim de contrato: renovação curta de 1 ano sob observação (${res.rank}º lugar · ${perf.quesitoSummary}).`,
+            };
+            addedChanges.push({
+              id: `chg_ai_carn_short_${state.year}_${school.id}_${carn.id}`,
+              year: state.year,
+              city: school.city,
+              divisionId: school.divisionId,
+              schoolId: school.id,
+              schoolName: school.shortName,
+              type: 'staff',
+              role: 'carnavalesco',
+              reason: 'renewal',
+              previousName: carn.name,
+              newName: carn.name,
+              summary: `Carnavalesco(a): ${carn.name} renovou por 1 ano sob observação ao fim do contrato (${res.rank}º lugar).`,
+            });
+          } else {
+            nextPros[carn.id] = {
+              ...carn,
+              reputation: nextRep,
+              marketVisibility: verdict.nextVisibility,
+              visibilityTrend: verdict.visibilityTrend,
+              schoolId: null,
+              contractYears: 0,
+              lastQuesitoNote: perf.quesitoSummary,
+              lastResultLabel: `${res.rank}º · ${div.shortName} (${state.year})`,
+              lastDecisionSummary: `Fim de contrato sem renovação após ${res.rank}º lugar (${perf.quesitoSummary}).`,
+            };
+            addedChanges.push({
+              id: `chg_ai_carn_end_${state.year}_${school.id}_${carn.id}`,
+              year: state.year,
+              city: school.city,
+              divisionId: school.divisionId,
+              schoolId: school.id,
+              schoolName: school.shortName,
+              type: 'staff',
+              role: 'carnavalesco',
+              reason: 'release',
+              previousName: carn.name,
+              summary: `Carnavalesco(a): encerrado o contrato de ${carn.name} sem renovação (${res.rank}º lugar).`,
+            });
+          }
+        } else {
+          nextPros[carn.id] = {
+            ...carn,
+            reputation: nextRep,
+            marketVisibility: verdict.nextVisibility,
+            visibilityTrend: verdict.visibilityTrend,
+            lastQuesitoNote: perf.quesitoSummary,
+            lastResultLabel: `${res.rank}º · ${div.shortName} (${state.year})`,
+            lastDecisionSummary: `${verdict.reason} Contrato segue vigente até o término do vínculo.`,
+          };
+        }
       }
     }
   }
@@ -1675,6 +1967,18 @@ export function assignPlayerAsCarnavalesco(
   if (!school) return state;
 
   const existingCareer = state.carnavalescoCareer;
+  // Bloqueio estrito: jogador carnavalesco com contrato ativo NÃO pode trocar de escola durante a temporada (antes do fim da apuração)!
+  if (
+    existingCareer &&
+    state.playerRole === 'carnavalesco' &&
+    state.playerSchoolId &&
+    state.playerSchoolId !== schoolId
+  ) {
+    const leaveCheck = canCarnavalescoLeaveSchool(state, null, existingCareer);
+    if (!leaveCheck.allowed) {
+      return state;
+    }
+  }
   const previousPlayerSchoolId =
     state.playerRole === 'carnavalesco' &&
     state.playerSchoolId &&
@@ -1714,25 +2018,31 @@ export function assignPlayerAsCarnavalesco(
     existingCareer?.marketVisibility ??
     Math.max(48, Math.min(90, Math.round((existingCareer?.reputation ?? baseOverall) * 0.96)));
 
+  const existingPlayerPro = nextPros[PLAYER_CARNAVALESCO_ID];
   nextPros[PLAYER_CARNAVALESCO_ID] = {
+    ...(existingPlayerPro ?? {}),
     id: PLAYER_CARNAVALESCO_ID,
     name,
     role: 'carnavalesco',
-    cityOrigin: school.city,
+    cityOrigin: existingPlayerPro?.cityOrigin ?? school.city,
     overall: baseOverall,
-    reputation: existingCareer?.reputation ?? baseOverall,
+    reputation: existingCareer?.reputation ?? existingPlayerPro?.reputation ?? baseOverall,
     marketVisibility: initialVisibility,
-    visibilityTrend: existingCareer?.visibilityTrend ?? 'estavel',
+    visibilityTrend:
+      existingCareer?.visibilityTrend ?? existingPlayerPro?.visibilityTrend ?? 'estavel',
     lastDismissalType: null,
-    age: 36,
+    age: existingPlayerPro?.age ?? 36,
     salary,
     contractYears,
     schoolId,
     renewedInYear: state.year,
-    affinitySchoolIds: existingCareer
-      ? Array.from(new Set([...(nextPros[PLAYER_CARNAVALESCO_ID]?.affinitySchoolIds ?? []), schoolId]))
-      : [schoolId],
-    bio: `Carnavalesco(a) controlado(a) pelo jogador. Responsável pela criação artística de enredo, alegorias e fantasias.`,
+    affinitySchoolIds: Array.from(
+      new Set([...(existingPlayerPro?.affinitySchoolIds ?? []), schoolId])
+    ),
+    careerSeasons: existingPlayerPro?.careerSeasons ?? [],
+    bio:
+      existingPlayerPro?.bio ??
+      `Carnavalesco(a) controlado(a) pelo jogador. Responsável pela criação artística de enredo, alegorias e fantasias.`,
     attributes: buildAttributesForRole('carnavalesco', baseOverall, state.year * 17 + baseOverall),
   };
 
@@ -1775,6 +2085,8 @@ export function assignPlayerAsCarnavalesco(
   });
 
   const divTier = state.divisions[school.divisionId]?.tier ?? 2;
+  const contractStartYear = state.phase === 'offseason' ? state.year + 1 : state.year;
+  const contractEndYear = contractStartYear + contractYears - 1;
   const career: CarnavalescoCareer = {
     name,
     overall: baseOverall,
@@ -1783,7 +2095,7 @@ export function assignPlayerAsCarnavalesco(
     visibilityTrend: existingCareer?.visibilityTrend ?? 'estavel',
     communityApproval: 72,
     titles: existingCareer?.titles ?? 0,
-    contractEndYear: state.year + contractYears - 1,
+    contractEndYear,
     salary,
     proId: PLAYER_CARNAVALESCO_ID,
     barracaoPlan: {
@@ -1791,12 +2103,12 @@ export function assignPlayerAsCarnavalesco(
       alasCount: divTier === 1 ? 24 : 18,
       recommendedSambaId: null,
     },
-    enredoObligation: generateCarnavalescoEnredoObligation(state.year, school, divTier),
+    enredoObligation: generateCarnavalescoEnredoObligation(contractStartYear, school, divTier),
     enredoObligationHistory: existingCareer?.enredoObligationHistory ?? [],
     curriculum: existingCareer?.curriculum ?? [],
     pendingRenewalOffer: null,
     renewalOutcomeNote: existingCareer
-      ? `Novo ciclo iniciado na ${school.shortName} com contrato até ${state.year + contractYears - 1}.`
+      ? `Novo ciclo iniciado na ${school.shortName} com contrato até ${contractEndYear}.`
       : undefined,
     lastSeasonQuesitoAvg: existingCareer?.lastSeasonQuesitoAvg,
     isDismissed: false,
@@ -1907,7 +2219,12 @@ export function recordCarnavalescoSeasonCV(state: GameState): CarnavalescoCareer
   if (!res) return career;
 
   const existing = career.curriculum ?? [];
-  if (existing.some((c) => c.year === state.year && c.schoolId === school.id)) {
+  const playerPro = state.professionals[career.proId || PLAYER_CARNAVALESCO_ID];
+  // Se o carnavalesco já teve a temporada `state.year` registrada (inclusive em outra escola antes de mudar na entressafra), não sobrescreve nem duplica com o resultado da nova escola!
+  if (
+    existing.some((c) => c.year === state.year) ||
+    (playerPro?.careerSeasons ?? []).some((s) => s.year === state.year)
+  ) {
     return career;
   }
 

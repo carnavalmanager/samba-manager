@@ -21,6 +21,7 @@ import {
   StaffRole,
 } from '../types/carnaval';
 import {
+  collectGlobalUsedSubjectKeys,
   normalizeEnredoTitleKey,
   pickUniqueCpuEnredo,
 } from '../data/enredos';
@@ -28,7 +29,8 @@ import { getEconomyState } from './economy';
 import { HOLDING_MAX_SLOTS, getDivisionHoldingMemberIds } from './holding';
 import { syncAllDivisionsCompensatoryRelegation } from './leagueFund';
 import { getSchoolPayroll, getStaffMarketHeat } from './market';
-import { applyDiscardRule, rankDivisionResults } from './scoring';
+import { buildInitialSchoolBoard } from './schoolBoard';
+import { applyDiscardRule, compareParadeResults, rankDivisionResults } from './scoring';
 
 export type HomeostasisPhaseContext = 'init' | 'hydrate' | 'monthly' | 'post_apuracao' | 'seasonal';
 
@@ -418,6 +420,12 @@ function repairStructuralInvariants(
       }
     }
 
+    // Garante estrutura interna administrativa (Vice-Presidência, Direção Executiva, Conselho e Secretaria) em saves antigos
+    if (!sc.internalBoard && div) {
+      sc.internalBoard = buildInitialSchoolBoard(sc, div, state.year);
+      changed = true;
+    }
+
     if (changed) {
       schools[schoolId] = sc;
       corrections++;
@@ -607,10 +615,19 @@ function repairStructuralInvariants(
     }
   }
 
-  // 2c-bis. Unicidade global estrita de enredos entre todas as 103 escolas (evita duplicatas inclusive em saves antigos)
+  // 2c-bis. Unicidade global estrita de enredos entre TODAS as escolas e histórico completo
   const seenEnredoKeys = new Set<string>(
     (state.retiredEnredoTitles ?? []).map((t) => normalizeEnredoTitleKey(t)).filter(Boolean)
   );
+  for (const sc of Object.values(schools)) {
+    for (const h of sc.enredoHistory ?? []) {
+      if (h.title) {
+        const hk = normalizeEnredoTitleKey(h.title);
+        if (hk) seenEnredoKeys.add(hk);
+      }
+    }
+  }
+  const subjectCtx = collectGlobalUsedSubjectKeys(schools, state.retiredSubjectKeys);
   // Prioriza o enredo da escola do jogador caso exista colisão
   if (playerManagedId && schools[playerManagedId]?.preparation.enredo?.title) {
     seenEnredoKeys.add(normalizeEnredoTitleKey(schools[playerManagedId].preparation.enredo!.title));
@@ -629,7 +646,11 @@ function repairStructuralInvariants(
         state.year,
         idx + 503,
         seenEnredoKeys,
-        div?.tier ?? 3
+        div?.tier ?? 3,
+        {
+          activeSubjectKeys: subjectCtx.activeThisSeason,
+          retiredSubjectKeys: subjectCtx.recentRetired,
+        }
       );
       schools[sc.id] = {
         ...sc,
@@ -673,11 +694,27 @@ function repairStructuralInvariants(
     const nextJudges = Math.round(clamp(safeFinite(reg.judgeCount, 4), 3, 5));
     const rawNights = Math.round(clamp(safeFinite(reg.paradeNights, 2), 1, 3));
     const nextNights: 1 | 2 | 3 = rawNights === 1 ? 1 : rawNights === 3 ? 3 : 2;
-    const nextTarget = Math.round(clamp(safeFinite(reg.targetSchoolCount, members.length || 12), 6, 18));
+    const minLegacyTarget = Math.min(8, Math.max(4, members.length || 8));
+    const nextTarget = Math.round(
+      clamp(safeFinite(reg.targetSchoolCount, members.length || 12), minLegacyTarget, 18)
+    );
+    const isTop = rawDiv.tier === 1;
+    const nextPromo =
+      isTop
+        ? 0
+        : members.length > 0 && members.length <= 12
+          ? 1
+          : Math.max(1, Math.min(4, Math.round(safeFinite(reg.promotionCount, 1))));
+    const nextBaseRel =
+      members.length > 0 && members.length <= 12 && reg.baseRelegationCount && reg.baseRelegationCount > 1
+        ? 1
+        : reg.baseRelegationCount;
     const regChanged =
       nextJudges !== reg.judgeCount ||
       nextNights !== reg.paradeNights ||
-      nextTarget !== reg.targetSchoolCount;
+      nextTarget !== reg.targetSchoolCount ||
+      nextPromo !== reg.promotionCount ||
+      nextBaseRel !== reg.baseRelegationCount;
 
     if (orderChanged || regChanged) {
       divisions[divId] = {
@@ -688,6 +725,8 @@ function repairStructuralInvariants(
           judgeCount: nextJudges,
           paradeNights: nextNights,
           targetSchoolCount: nextTarget,
+          promotionCount: nextPromo,
+          ...(nextBaseRel !== undefined ? { baseRelegationCount: nextBaseRel } : {}),
         },
       };
       corrections++;
@@ -1092,6 +1131,7 @@ export function calibrateDivisionResultsMathematically(
 
   const recalcRow = (row: SchoolParadeResult) => {
     let totalValid = 0;
+    let totalDiscarded = 0;
     for (const qId of ALL_QUESITOS) {
       const q = row.quesitos[qId];
       if (!q) continue;
@@ -1109,9 +1149,11 @@ export function calibrateDivisionResultsMathematically(
         discardedSum: recomputed.discardedSum,
       };
       totalValid += recomputed.validSum;
+      totalDiscarded += recomputed.discardedSum;
     }
     const penSum = row.incidents.reduce((acc, inc) => acc + Math.round(safeFinite(inc.penaltyTenths, 0)), 0);
     row.totalValidTenths = totalValid;
+    row.totalDiscardedTenths = totalDiscarded;
     row.totalPenaltyTenths = penSum;
     row.finalTotalTenths = totalValid + penSum;
   };
@@ -1121,7 +1163,7 @@ export function calibrateDivisionResultsMathematically(
     recalcRow(row);
   }
 
-  // 6b. Evita congestionamento irreal de 3+ escolas empatadas exatamente no 1º lugar (preservando emoção real!)
+  // 6b. Evita congestionamento irreal de escolas gabaritando nota máxima (ex.: 270,0) ou 3+ empatadas no 1º lugar
   const archetypeTrimOrder: Record<JudgeArchetype, number> = {
     tecnico_rigoroso: 0,
     sensivel_arquibancada: 1,
@@ -1129,48 +1171,83 @@ export function calibrateDivisionResultsMathematically(
     alinhado_bastidores: 3,
   };
 
+  const validJudgesPerQ =
+    reg.discardRule === 'highest_and_lowest'
+      ? Math.max(1, reg.judgeCount - 2)
+      : reg.discardRule === 'lowest'
+        ? Math.max(1, reg.judgeCount - 1)
+        : reg.judgeCount;
+  const maxPossibleTenths = ALL_QUESITOS.length * validJudgesPerQ * 100;
+
   const rankedPre = rankDivisionResults(working, reg, division.city, division.tier === 1, holdingMemberIds);
   const topScore = rankedPre[0]?.finalTotalTenths ?? 0;
   const tiedAtTop = rankedPre.filter((r) => r.finalTotalTenths === topScore);
+  const isPerfectCongestion = topScore >= maxPossibleTenths && tiedAtTop.length >= 2;
 
-  if (tiedAtTop.length >= 3) {
-    // Mantém no máximo 1–2 escolas na disputa no décimo pelo título, ajustando -0,1 cirúrgico nas excedentes
-    // de menor preparo/mérito, sem nunca deixar escola da Holding cair abaixo da melhor não-Holding!
-    const nonHoldingMax = Math.max(
-      0,
-      ...rankedPre.filter((r) => !holdingMemberIds.has(r.schoolId)).map((r) => r.finalTotalTenths)
-    );
+  if (isPerfectCongestion || tiedAtTop.length >= 3) {
+    // Mantém no máximo 1 escola no gabarito perfeito (270,0) ou até 2 disputando no décimo abaixo do teto,
+    // ajustando -0,1 cirúrgico nas excedentes de menor mérito (respeitando proteção contra rebaixamento da Holding).
+    const relSlots = Math.max(1, reg.relegationCount || 1);
+    const nonHoldingAsc = rankedPre
+      .filter((r) => !holdingMemberIds.has(r.schoolId))
+      .map((r) => r.finalTotalTenths)
+      .sort((a, b) => a - b);
+    const dangerCeiling = nonHoldingAsc[Math.min(nonHoldingAsc.length - 1, relSlots - 1)] ?? 0;
+
     const orderedTied = [...tiedAtTop].sort((a, b) => {
       const sa = schools[a.schoolId];
       const sb = schools[b.schoolId];
-      const meritA = (sa?.preparation.alegoriasProgress ?? 70) + (sa?.preparation.fantasiasProgress ?? 70) + (sa?.prestige ?? 70);
-      const meritB = (sb?.preparation.alegoriasProgress ?? 70) + (sb?.preparation.fantasiasProgress ?? 70) + (sb?.prestige ?? 70);
+      const meritA =
+        (sa?.preparation.alegoriasProgress ?? 70) +
+        (sa?.preparation.fantasiasProgress ?? 70) +
+        (sa?.prestige ?? 70) * 1.2 +
+        (sa?.historicalTitles ?? 0) * 3.5 +
+        (sa?.community ?? 70) * 0.35 +
+        (holdingMemberIds.has(a.schoolId) ? 14 : 0) +
+        (a.judgingWeight?.overallIndex ?? 50) * 0.6;
+      const meritB =
+        (sb?.preparation.alegoriasProgress ?? 70) +
+        (sb?.preparation.fantasiasProgress ?? 70) +
+        (sb?.prestige ?? 70) * 1.2 +
+        (sb?.historicalTitles ?? 0) * 3.5 +
+        (sb?.community ?? 70) * 0.35 +
+        (holdingMemberIds.has(b.schoolId) ? 14 : 0) +
+        (b.judgingWeight?.overallIndex ?? 50) * 0.6;
       return meritB - meritA;
     });
 
     for (let i = 1; i < orderedTied.length; i++) {
       const target = working.find((w) => w.schoolId === orderedTied[i].schoolId);
       if (!target) continue;
-      // Garante margem estrita de segurança se for membro da Holding
-      if (holdingMemberIds.has(target.schoolId) && target.finalTotalTenths - 1 <= nonHoldingMax) {
+      // Garante margem de segurança da Holding contra a zona de rebaixamento
+      if (holdingMemberIds.has(target.schoolId) && target.finalTotalTenths - 1 <= dangerCeiling) {
         continue;
       }
 
-      let pick: { qId: QuesitoId; idx: number; key: number } | null = null;
-      for (const qId of ALL_QUESITOS) {
-        const q = target.quesitos[qId];
-        if (!q) continue;
-        for (let j = 0; j < q.scores.length; j++) {
-          const s = q.scores[j];
-          if (s.discarded || s.value <= 96) continue;
-          const archKey = s.judgeArchetype ? archetypeTrimOrder[s.judgeArchetype] : 1;
-          const key = archKey * 10 + (100 - s.value);
-          if (!pick || key < pick.key) {
-            pick = { qId, idx: j, key };
+      // Em congestionamento de nota máxima (270,0), reduz 1 ou 2 envelopes válidos da escola excedente
+      // (com descarte 'lowest', baixar 1 de 4 notas 10,0 só afeta o descarte; para tirar 0,1 do total real precisa 2 notas 9,9 no quesito ou 1 em quesito que já tenha descarte < 10,0!)
+      const beforeTotal = target.finalTotalTenths;
+      let attempts = 0;
+      while (target.finalTotalTenths >= beforeTotal && attempts < 2) {
+        attempts++;
+        let pick: { qId: QuesitoId; idx: number; key: number } | null = null;
+        for (const qId of ALL_QUESITOS) {
+          const q = target.quesitos[qId];
+          if (!q) continue;
+          const alreadyHasSubTen = q.scores.some((x) => x.value < 100);
+          for (let j = 0; j < q.scores.length; j++) {
+            const s = q.scores[j];
+            if (s.discarded || s.value <= 96) continue;
+            const archKey = s.judgeArchetype ? archetypeTrimOrder[s.judgeArchetype] : 1;
+            // Prioriza quesito que já tem uma nota descartada < 10,0 (assim apenas 1 ajuste já reduz o total em -0,1!)
+            const subTenBonus = alreadyHasSubTen ? 0 : 25;
+            const key = subTenBonus + archKey * 10 + (100 - s.value);
+            if (!pick || key < pick.key) {
+              pick = { qId, idx: j, key };
+            }
           }
         }
-      }
-      if (pick) {
+        if (!pick) break;
         const q = target.quesitos[pick.qId];
         const nextRaw = q.scores.map((s, idx) =>
           idx === pick!.idx
@@ -1199,6 +1276,159 @@ export function calibrateDivisionResultsMathematically(
         recalcRow(target);
       }
     }
+  }
+
+  // 6c. Eliminação cirúrgica de EMPATES ABSOLUTOS em qualquer posição da tabela:
+  // Garante que nenhuma dupla de escolas chegue ao final da apuração com boletim 100% idêntico
+  // (válidas, descartadas, 10,0 e penalidades iguais). Prioriza ajuste fino de -0,1 em uma nota
+  // descartada/último quesito de desempate da escola de menor mérito, criando desempate autêntico nos envelopes!
+  const toScoreComparable = (r: SchoolParadeResult) => {
+    const quesitoValidSums: Partial<Record<QuesitoId, number>> = {};
+    const quesitoDiscardedSums: Partial<Record<QuesitoId, number>> = {};
+    let validTenCount = 0;
+    let totalTenCount = 0;
+    const sortedAllScores: number[] = [];
+    for (const qId of ALL_QUESITOS) {
+      const q = r.quesitos[qId];
+      quesitoValidSums[qId] = q?.validSum ?? 0;
+      quesitoDiscardedSums[qId] = q?.discardedSum ?? 0;
+      if (q) {
+        for (const sc of q.scores) {
+          sortedAllScores.push(sc.value);
+          if (sc.value >= 100) {
+            totalTenCount += 1;
+            if (!sc.discarded) validTenCount += 1;
+          }
+        }
+      }
+    }
+    sortedAllScores.sort((x, y) => y - x);
+    return {
+      finalTotalTenths: r.finalTotalTenths,
+      totalDiscardedTenths: r.totalDiscardedTenths,
+      totalPenaltyTenths: r.totalPenaltyTenths,
+      validTenCount,
+      totalTenCount,
+      sortedAllScores,
+      quesitoValidSums,
+      quesitoDiscardedSums,
+    };
+  };
+
+  const computeMerit = (r: SchoolParadeResult): number => {
+    const sc = schools[r.schoolId];
+    return (
+      (sc?.preparation.alegoriasProgress ?? 70) * 1.1 +
+      (sc?.preparation.fantasiasProgress ?? 70) * 1.1 +
+      (sc?.preparation.ensaiosCount ?? 5) * 4 +
+      (sc?.prestige ?? 70) * 1.25 +
+      (sc?.historicalTitles ?? 0) * 3.5 +
+      (sc?.community ?? 70) * 0.4 +
+      (r.judgingWeight?.overallIndex ?? 50) * 0.6
+    );
+  };
+
+  const reverseTiebreakerOrder = [...reg.tiebreakerOrder].reverse();
+  let guard = 0;
+  while (guard < working.length * 4) {
+    guard++;
+    const currentRanked = rankDivisionResults(
+      working,
+      reg,
+      division.city,
+      division.tier === 1,
+      holdingMemberIds
+    );
+    let resolvedAny = false;
+
+    for (let i = 1; i < currentRanked.length; i++) {
+      const prev = currentRanked[i - 1];
+      const curr = currentRanked[i];
+      if (prev.finalTotalTenths !== curr.finalTotalTenths) continue;
+
+      const rawCmp = compareParadeResults(
+        toScoreComparable(prev),
+        toScoreComparable(curr),
+        reg.tiebreakerOrder,
+        division.city,
+        { resolveAbsoluteTie: false }
+      );
+      if (rawCmp.diff !== 0) continue;
+
+      // Empate absoluto detectado nos envelopes! Escolhe a escola de menor mérito para receber -0,1 cirúrgico
+      // (respeitando precedência de membros da Holding quando aplicável)
+      const prevHolding = holdingMemberIds.has(prev.schoolId);
+      const currHolding = holdingMemberIds.has(curr.schoolId);
+      const prevMerit = computeMerit(prev);
+      const currMerit = computeMerit(curr);
+      const loserId =
+        prevHolding !== currHolding
+          ? prevHolding
+            ? curr.schoolId
+            : prev.schoolId
+          : prevMerit < currMerit
+            ? prev.schoolId
+            : curr.schoolId;
+      const target = working.find((w) => w.schoolId === loserId);
+      if (!target) continue;
+
+      // Prioriza 1º baixar uma nota descartada inferior (mantendo emoção no total geral e respeitando Holding),
+      // depois qualquer nota > 81 em quesitos no fim da ordem de desempate.
+      let bestPick: { qId: QuesitoId; idx: number; key: number } | null = null;
+      for (let qPos = 0; qPos < reverseTiebreakerOrder.length; qPos++) {
+        const qId = reverseTiebreakerOrder[qPos];
+        const q = target.quesitos[qId];
+        if (!q || q.scores.length === 0) continue;
+        const minVal = Math.min(...q.scores.map((x) => x.value));
+        const isAllSame = q.scores.every((x) => x.value === q.scores[0].value);
+        for (let j = 0; j < q.scores.length; j++) {
+          const s = q.scores[j];
+          if (s.value <= 81) continue;
+          const archKey = s.judgeArchetype ? archetypeTrimOrder[s.judgeArchetype] : 1;
+          const isLowestDiscarded = s.discarded && s.value === minVal;
+          // Se todas são iguais (ex: 4x 10,0) ou já é a menor descartada, baixar 1 décimo muda o descarte sem mexer no total!
+          const discardFriendlyBonus =
+            isLowestDiscarded || (isAllSame && reg.discardRule !== 'none') ? 0 : 100;
+          const key = discardFriendlyBonus + qPos * 12 + archKey * 3 + (100 - s.value);
+          if (!bestPick || key < bestPick.key) {
+            bestPick = { qId, idx: j, key };
+          }
+        }
+      }
+
+      if (bestPick) {
+        const q = target.quesitos[bestPick.qId];
+        const nextRaw = q.scores.map((s, idx) =>
+          idx === bestPick!.idx
+            ? {
+                judgeIndex: s.judgeIndex,
+                value: Math.max(90, s.value - 1),
+                justification:
+                  s.justification ??
+                  'Detalhe fino de execução observado pela cabine técnica no critério de avaliação.',
+                judgeArchetype: s.judgeArchetype,
+              }
+            : {
+                judgeIndex: s.judgeIndex,
+                value: s.value,
+                justification: s.justification,
+                judgeArchetype: s.judgeArchetype,
+              }
+        );
+        const recomputed = applyDiscardRule(nextRaw, reg.discardRule);
+        target.quesitos[bestPick.qId] = {
+          quesitoId: bestPick.qId,
+          scores: recomputed.scores,
+          validSum: recomputed.validSum,
+          discardedSum: recomputed.discardedSum,
+        };
+        recalcRow(target);
+        resolvedAny = true;
+        break;
+      }
+    }
+
+    if (!resolvedAny) break;
   }
 
   return rankDivisionResults(working, reg, division.city, division.tier === 1, holdingMemberIds);

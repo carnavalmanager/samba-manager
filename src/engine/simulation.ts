@@ -25,10 +25,13 @@ import {
   assignJudgeCabinArchetypes,
   computeDivisionJudgingWeights,
   evaluateJudgeCabinAdjustment,
+  evaluateMaxScoreEligibility,
 } from './judgingWeight';
 import { calibrateDivisionResultsMathematically } from './mathHomeostasis';
 import { evaluateParadeSlotProfile } from './paradeOrder';
+import { computeSchoolBoardEffects } from './schoolBoard';
 import { applyDiscardRule } from './scoring';
+import { getSchoolYoutubeRankingEntry } from './youtubeSambaRanking';
 
 const JUSTIFICATIONS: Record<QuesitoId, string[]> = {
   bateria: [
@@ -180,6 +183,8 @@ function generateTrackIncidents(
   const infraQuadra = school.infrastructure?.quadraLevel ?? 2;
   // Escolas da Holding Secreta operam com estrutura e apoio de pista privilegiados (menor risco de incidentes graves)
   const holdingIncidentShield = isHoldingProtected ? 0.55 : 1;
+  // Secretaria Geral eficiente (compliance, Livro Abre-Alas e logística protocolar) reduz riscos de penalidade e falhas
+  const boardComplianceMult = computeSchoolBoardEffects(school).penaltyRiskMult;
 
   // Sinergia Diretor de Carnaval + Mestre de Bateria reduz falhas de ritmo e andamento
   const rhythmSynergy =
@@ -191,7 +196,8 @@ function generateTrackIncidents(
     0.012,
     0.155 - (tempo - 50) * 0.0022 - ensaiosBonus * 0.004 - rhythmSynergy + (tier > 2 ? 0.03 : 0)
   );
-  const timeRisk = baseTimeRisk * slotImpact.timeRiskMultiplier * weatherTimeMult * holdingIncidentShield;
+  const timeRisk =
+    baseTimeRisk * slotImpact.timeRiskMultiplier * weatherTimeMult * holdingIncidentShield * boardComplianceMult;
   if (Math.random() < timeRisk) {
     const mins = Math.random() < 0.72 ? 1 : Math.random() < 0.85 ? 2 : 3;
     incidents.push({
@@ -209,7 +215,9 @@ function generateTrackIncidents(
     Math.max(
       0.015,
       0.165 - (org - 50) * 0.0023 - ensaiosBonus * 0.004 - (infraQuadra - 2) * 0.008 - rhythmSynergy
-    ) * holdingIncidentShield;
+    ) *
+    holdingIncidentShield *
+    boardComplianceMult;
   if (Math.random() < holeRisk) {
     incidents.push({
       id: `inc_${school.id}_hole`,
@@ -438,21 +446,152 @@ function generateTrackIncidents(
 }
 
 /**
+ * Mede a excelência técnica e a consistência de execução do(s) segmento(s) responsável(is)
+ * por cada quesito na avenida. Segmentos de elite (renome/OVR 86+) entregam bônus técnico
+ * decisivo e variância muito menor nas cabines, garantindo que os melhores segmentos
+ * entreguem sempre as melhores notas na apuração.
+ */
+function computeQuesitoSegmentMastery(
+  qId: QuesitoId,
+  staff: Partial<Record<StaffRole, Professional>>
+): {
+  masteryRating: number;
+  segmentReputation: number;
+  masteryBonus: number;
+  spreadScale: number;
+  eliteDoubtBonus: number;
+} {
+  const ratePro = (pro: Professional | undefined, attrs: Array<number | undefined>): number => {
+    if (!pro) return 54;
+    const validAttrs = attrs.filter((v): v is number => typeof v === 'number');
+    const attrAvg =
+      validAttrs.length > 0
+        ? validAttrs.reduce((acc, v) => acc + v, 0) / validAttrs.length
+        : pro.overall;
+    const rep = pro.reputation ?? pro.overall;
+    const repEdge = rep >= 90 ? 1.5 : rep >= 84 ? 0.85 : rep >= 78 ? 0.35 : 0;
+    return attrAvg * 0.6 + pro.overall * 0.4 + repEdge;
+  };
+  const repOf = (pro: Professional | undefined): number => (pro ? pro.reputation ?? pro.overall : 48);
+
+  let rating = 60;
+  let segmentReputation = 55;
+  switch (qId) {
+    case 'bateria': {
+      const m = staff.mestre_bateria;
+      rating = ratePro(m, [m?.attributes.sustentacao, m?.attributes.bossas, m?.attributes.afinacaoNaipes]);
+      segmentReputation = repOf(m);
+      break;
+    }
+    case 'samba_enredo': {
+      const i = staff.interprete;
+      rating = ratePro(i, [i?.attributes.afinacao, i?.attributes.potenciaVocal, i?.attributes.empolgacao]);
+      segmentReputation = repOf(i);
+      break;
+    }
+    case 'harmonia': {
+      const i = staff.interprete;
+      const d = staff.diretor_carnaval;
+      const rI = ratePro(i, [i?.attributes.empolgacao, i?.attributes.potenciaVocal]);
+      const rD = ratePro(d, [d?.attributes.comandoComunidade, d?.attributes.organizacao]);
+      rating = rI * 0.52 + rD * 0.48;
+      segmentReputation = repOf(i) * 0.52 + repOf(d) * 0.48;
+      break;
+    }
+    case 'evolucao': {
+      const d = staff.diretor_carnaval;
+      const m = staff.mestre_bateria;
+      const rD = ratePro(d, [d?.attributes.organizacao, d?.attributes.gestaoTempo]);
+      const rM = ratePro(m, [m?.attributes.sustentacao]);
+      rating = rD * 0.8 + rM * 0.2;
+      segmentReputation = repOf(d) * 0.8 + repOf(m) * 0.2;
+      break;
+    }
+    case 'enredo': {
+      const c = staff.carnavalesco;
+      rating = ratePro(c, [c?.attributes.leituraEnredo, c?.attributes.criatividade]);
+      segmentReputation = repOf(c);
+      break;
+    }
+    case 'alegorias': {
+      const c = staff.carnavalesco;
+      rating = ratePro(c, [c?.attributes.luxo, c?.attributes.criatividade]);
+      segmentReputation = repOf(c);
+      break;
+    }
+    case 'fantasias': {
+      const c = staff.carnavalesco;
+      rating = ratePro(c, [c?.attributes.luxo, c?.attributes.criatividade, c?.attributes.custoBeneficio]);
+      segmentReputation = repOf(c);
+      break;
+    }
+    case 'comissao_frente': {
+      const co = staff.coreografo;
+      rating = ratePro(co, [co?.attributes.impactoVisual, co?.attributes.teatralidade, co?.attributes.usoTripe]);
+      segmentReputation = repOf(co);
+      break;
+    }
+    case 'mestre_sala_porta_bandeira': {
+      const ca = staff.casal_mspb;
+      rating = ratePro(ca, [
+        ca?.attributes.sincronia,
+        ca?.attributes.bailado,
+        ca?.attributes.cortejo,
+        ca?.attributes.resistencia,
+      ]);
+      segmentReputation = repOf(ca);
+      break;
+    }
+  }
+
+  let masteryBonus = 0;
+  if (rating >= 90) {
+    masteryBonus = 2.4 + Math.min(1.2, (rating - 90) * 0.16);
+  } else if (rating >= 84) {
+    masteryBonus = 1.2 + ((rating - 84) / 6) * 1.2;
+  } else if (rating >= 78) {
+    masteryBonus = 0.25 + ((rating - 78) / 6) * 0.95;
+  } else if (rating >= 72) {
+    masteryBonus = ((rating - 72) / 6) * 0.25;
+  } else {
+    masteryBonus = -Math.min(3.2, (72 - rating) * 0.19);
+  }
+
+  const spreadScale =
+    rating >= 90
+      ? 0.56
+      : rating >= 85
+        ? 0.68
+        : rating >= 80
+          ? 0.82
+          : rating >= 74
+            ? 0.98
+            : 1.18;
+
+  const eliteDoubtBonus =
+    rating >= 90 ? 0.14 : rating >= 85 ? 0.08 : rating >= 81 ? 0.04 : 0;
+
+  return { masteryRating: rating, segmentReputation, masteryBonus, spreadScale, eliteDoubtBonus };
+}
+
+/**
  * Converte a força de um quesito (0..100) em uma nota realista de 90 a 100 (9.0 a 10.0),
- * calibrada para a divisão (Grupo Especial tem distribuição mais apertada entre 9.7 e 10.0).
+ * calibrada para a divisão (Grupo Especial exige excelência absoluta para alcançar o 10,0).
  */
 function rollJudgeScore(
   strength: number,
   tier: number,
-  deltaTenths: IntTenths
+  deltaTenths: IntTenths,
+  spreadScale = 1.0
 ): IntTenths {
-  // Referência de topo da divisão (no Especial precisa ~94 para gabaritar; na Prata/Bairros a régua é relativa)
-  const tierAnchor = Math.max(46, 86 - (tier - 1) * 7.5);
-  const relative = (strength - tierAnchor) / 14; // ~ -1.5 a +1.2
+  // Referência de excelência da divisão (no Especial o sarrafo é alto ~90; grupos inferiores são relativos)
+  const tierAnchor = Math.max(48, 90 - (tier - 1) * 7.2);
+  const relative = (strength - tierAnchor) / 12.2; // ~ -1.5 a +1.15
 
-  // Média esperada em décimos (ex: 99.6 para escola fortíssima, 97.4 para escola fraca na divisão)
-  const mean = 98.45 + relative * 1.45 + deltaTenths;
-  const spread = tier <= 2 ? 0.85 : 1.15;
+  // Média esperada em décimos (escola mediana ~98.35; forte ~99.1; potência impecável ~99.7)
+  const mean = 98.35 + relative * 1.38 + deltaTenths;
+  const baseSpread = tier <= 2 ? 0.88 : 1.12;
+  const spread = baseSpread * Math.max(0.52, Math.min(1.25, spreadScale));
   const sample = mean + randomNormal() * spread;
 
   // Arredonda para décimo inteiro e limita a [90, 100]
@@ -497,6 +636,15 @@ export function simulateDivisionParades(
   const validOrder = division.paradeOrder.filter((id) => schools[id]?.divisionId === division.id);
   const missing = divSchools.map((s) => s.id).filter((id) => !validOrder.includes(id));
   const fullOrder = [...validOrder, ...missing];
+
+  // Mapa de saturação temática da divisão no ano (para premiar originalidade e punir excesso de repetição no júri)
+  const divisionEnredoCatCounts: Record<string, number> = {};
+  for (const sId of fullOrder) {
+    const cat = schools[sId]?.preparation?.enredo?.category;
+    if (cat) {
+      divisionEnredoCatCounts[cat] = (divisionEnredoCatCounts[cat] ?? 0) + 1;
+    }
+  }
 
   const schoolsPerNight = Math.ceil(fullOrder.length / reg.paradeNights);
   const weatherByNight: ParadeNightWeather[] = Array.from({ length: reg.paradeNights }, () =>
@@ -585,6 +733,9 @@ export function simulateDivisionParades(
       }
     }
 
+    // Impacto real do Ranking YouTube de Janeiro ("Samba na Boca do Povo" aquece samba-enredo e canto na pista)
+    const ytSambaBoost = getSchoolYoutubeRankingEntry(context, schoolId)?.paradeSambaBoost ?? 0;
+
     // Força base por quesito (escala ~40..104) integrando infraestrutura, entrosamento e momento da temporada
     const strengths: Record<QuesitoId, number> = {
       bateria:
@@ -597,41 +748,63 @@ export function simulateDivisionParades(
         quadraSynergy * 0.5,
 
       samba_enredo:
-        ((samba?.melodia ?? 72) * 0.38 +
-          (samba?.letra ?? 72) * 0.34 +
-          (interp?.attributes.afinacao ?? interp?.overall ?? 58) * 0.14 +
-          (interp?.attributes.potenciaVocal ?? interp?.overall ?? 58) * 0.14) *
+        ((samba?.melodia ?? 72) * 0.30 +
+          (samba?.letra ?? 72) * 0.28 +
+          (interp?.attributes.afinacao ?? interp?.overall ?? 58) * 0.22 +
+          (interp?.attributes.potenciaVocal ?? interp?.overall ?? 58) * 0.20) *
           0.92 +
         (enr?.potencialComunidade ?? 78) * 0.08 +
-        interpSambaSynergy * 0.75,
+        interpSambaSynergy * 0.75 +
+        ytSambaBoost,
 
       harmonia:
-        (school.community * 0.36 +
-          (interp?.attributes.empolgacao ?? interp?.overall ?? 58) * 0.22 +
-          (dir?.attributes.comandoComunidade ?? dir?.overall ?? 58) * 0.24 +
-          (samba?.empolgacaoQuadra ?? 72) * 0.18) +
+        (school.community * 0.32 +
+          (interp?.attributes.empolgacao ?? interp?.overall ?? 58) * 0.25 +
+          (dir?.attributes.comandoComunidade ?? dir?.overall ?? 58) * 0.27 +
+          (samba?.empolgacaoQuadra ?? 72) * 0.16) +
         ensaioBoost * 0.85 +
         quadraSynergy +
         interpSambaSynergy +
         promotedMomentum +
         championAura +
-        postViradaPressure,
+        postViradaPressure +
+        ytSambaBoost * 0.72,
 
       evolucao:
-        ((dir?.attributes.organizacao ?? dir?.overall ?? 58) * 0.38 +
-          (dir?.attributes.gestaoTempo ?? dir?.overall ?? 58) * 0.27 +
-          school.community * 0.25 +
+        ((dir?.attributes.organizacao ?? dir?.overall ?? 58) * 0.40 +
+          (dir?.attributes.gestaoTempo ?? dir?.overall ?? 58) * 0.28 +
+          school.community * 0.22 +
           (mestre?.attributes.sustentacao ?? mestre?.overall ?? 58) * 0.1) +
         ensaioBoost * 0.9 +
         quadraSynergy * 0.65 +
-        postViradaPressure * 0.75,
+        postViradaPressure * 0.75 +
+        computeSchoolBoardEffects(school).judgingCredibilityBonus * 0.45,
 
-      enredo:
-        ((enr?.potencialEnredo ?? 78) * 0.45 +
-          (carn?.attributes.leituraEnredo ?? carn?.overall ?? 58) * 0.35 +
-          (carn?.attributes.criatividade ?? carn?.overall ?? 58) * 0.2) *
-          (0.86 + (prep.alegoriasProgress + prep.fantasiasProgress) / 1400) +
-        carnEnredoSynergy,
+      enredo: (() => {
+        const enrCat = enr?.category;
+        const catCountInDiv = enrCat ? (divisionEnredoCatCounts[enrCat] ?? 1) : 1;
+        const repeatedOwnCat = Boolean(
+          enrCat &&
+            enrCat !== 'patrocinado' &&
+            school.enredoHistory?.[0]?.category === enrCat
+        );
+        const saturationLimit = Math.max(4, Math.ceil(fullOrder.length * 0.42));
+        const uniquenessCap = fullOrder.length >= 12 ? 2 : 1;
+        const originalityMod =
+          (catCountInDiv <= uniquenessCap && !repeatedOwnCat ? 0.42 : 0) -
+          (catCountInDiv >= saturationLimit ? 0.35 : 0) -
+          (repeatedOwnCat ? 0.25 : 0);
+
+        return (
+          ((enr?.potencialEnredo ?? 78) * 0.36 +
+            (carn?.attributes.leituraEnredo ?? carn?.overall ?? 58) * 0.40 +
+            (carn?.attributes.criatividade ?? carn?.overall ?? 58) * 0.24) *
+            (0.86 + (prep.alegoriasProgress + prep.fantasiasProgress) / 1400) +
+          carnEnredoSynergy +
+          originalityMod +
+          computeSchoolBoardEffects(school).judgingCredibilityBonus * 0.65
+        );
+      })(),
 
       alegorias: (() => {
         const minA = division.regulation.minAlegorias ?? (division.tier === 1 ? 5 : division.tier === 2 ? 3 : 3);
@@ -725,6 +898,7 @@ export function simulateDivisionParades(
       const qSlotMod = slotImpact.quesitoModifiers[qId] ?? 0;
       const hasQuesitoIncident = (incidentQuesitoDelta[qId] ?? 0) < 0;
       const cabinArchetypes = archetypesByQuesito[qId];
+      const segMastery = computeQuesitoSegmentMastery(qId, staff);
 
       for (let j = 0; j < reg.judgeCount; j++) {
         const archetype = cabinArchetypes[j] ?? 'tecnico_rigoroso';
@@ -741,25 +915,75 @@ export function simulateDivisionParades(
           : null;
 
         let val = rollJudgeScore(
-          strengths[qId] + (cabinEval?.strengthDelta ?? 0),
+          strengths[qId] + segMastery.masteryBonus + (cabinEval?.strengthDelta ?? 0),
           division.tier,
-          qDelta
+          qDelta,
+          segMastery.spreadScale
         );
 
-        // Dinâmica viva de décimos limítrofes (9,9 <-> 10,0):
-        // "Benefício da dúvida" pelo peso da bandeira/holding/arquibancada vs "Cobrança rigorosa"
-        if (cabinEval) {
-          if (val === 99 && cabinEval.benefitOfDoubtProb > 0 && Math.random() < cabinEval.benefitOfDoubtProb) {
-            val = 100;
-            benefitOfDoubtSaves += 1;
-          } else if (
-            val === 100 &&
-            cabinEval.strictnessPenaltyProb > 0 &&
-            Math.random() < cabinEval.strictnessPenaltyProb
-          ) {
+        // Crivo vivo e inteligente da NOTA MÁXIMA (10,0):
+        // Cada cabine pondera: Desfile + Segmentos Renomados + Tamanho da Escola + Tradição + Holding!
+        const maxScoreGate = evaluateMaxScoreEligibility({
+          profile: weightProfile,
+          archetype,
+          school,
+          tier: division.tier,
+          baseQuesitoStrength: strengths[qId],
+          segmentMasteryRating: segMastery.masteryRating,
+          segmentReputation: segMastery.segmentReputation,
+          hasQuesitoIncident,
+          hasMajorTrackFailure,
+          isUnderprepared,
+          isBrilliantParade,
+          isArrebatador,
+          prepAvg,
+          ensaiosCount: prep.ensaiosCount,
+        });
+
+        const effectiveStrictProb =
+          (cabinEval?.strictnessPenaltyProb ?? 0) *
+          (segMastery.masteryRating >= 88 && !hasQuesitoIncident
+            ? 0.55
+            : segMastery.masteryRating >= 83 && !hasQuesitoIncident
+              ? 0.78
+              : 1);
+
+        let heldTenReason: string | undefined;
+
+        if (val === 100) {
+          // Para confirmar o 10,0, a escola precisa passar pelo crivo dos 5 pilares naquela cabine!
+          if (Math.random() > maxScoreGate.confirmTenProb) {
             val = 99;
             strictDrops += 1;
+            heldTenReason = maxScoreGate.withholdReason;
+          } else if (effectiveStrictProb > 0 && Math.random() < effectiveStrictProb * 0.65) {
+            val = 99;
+            strictDrops += 1;
+            heldTenReason = cabinEval?.justificationPrefix ?? maxScoreGate.withholdReason;
           }
+        } else if (val === 99) {
+          // Um 9,9 limítrofe só sobe para 10,0 quando o conjunto (desfile + segmento + porte + tradição + Holding) convence!
+          const combinedUpgradeProb = Math.min(
+            0.36,
+            maxScoreGate.upgradeNineNineProb * 0.72 +
+              (cabinEval?.benefitOfDoubtProb ?? 0) * 0.35 +
+              (!hasQuesitoIncident && !isUnderprepared ? segMastery.eliteDoubtBonus * 0.45 : 0)
+          );
+          if (!hasQuesitoIncident && combinedUpgradeProb > 0 && Math.random() < combinedUpgradeProb) {
+            val = 100;
+            benefitOfDoubtSaves += 1;
+          }
+        } else if (
+          val === 98 &&
+          !hasQuesitoIncident &&
+          !isUnderprepared &&
+          maxScoreGate.readinessIndex >= 80 &&
+          ((weightProfile && (weightProfile.relevanceScore ?? 0) >= 82) || segMastery.masteryRating >= 88) &&
+          Math.random() < (segMastery.masteryRating >= 90 ? 0.22 : 0.14)
+        ) {
+          // Salva 9,8 -> 9,9 sem nunca encadear direto para 10,0 no mesmo envelope
+          val = 99;
+          benefitOfDoubtSaves += 1;
         }
 
         let justification: string | undefined;
@@ -781,9 +1005,10 @@ export function simulateDivisionParades(
                   : 'Cansaço da madrugada no encerramento ao amanhecer reduziu a energia das alas diante do módulo.';
             }
           }
+          const cueSource = heldTenReason ?? cabinEval?.justificationPrefix;
           const weightCue =
-            cabinEval?.justificationPrefix && Math.random() < 0.48
-              ? `${cabinEval.justificationPrefix}. `
+            cueSource && (heldTenReason || Math.random() < 0.48)
+              ? `${cueSource}. `
               : '';
           justification = `Tirou ${loss.toFixed(1).replace('.', ',')} no ${moduleLabel} (${archLabel}): ${weightCue}${baseText}`;
         }
@@ -830,13 +1055,31 @@ export function simulateDivisionParades(
           description: `Com o patrono investigado, os jurados aplicaram régua extra-rígida sobre a ${school.shortName} para afastar qualquer suspeita.`,
           penaltyTenths: 0,
         });
-      } else if (isGiant && isUnderprepared && strictDrops >= 2) {
+      } else if (
+        isGiant &&
+        school.financialCrisis &&
+        !school.financialCrisis.settled &&
+        strictDrops >= 3
+      ) {
         incidents.push({
           id: `inc_${school.id}_giant_backlash`,
           schoolId: school.id,
           type: 'issue',
-          title: 'Cobrança de Gigante nas Cabines',
-          description: `O acabamento abaixo do esperado frustrou jurados tradicionalistas e técnicos, que cobraram o padrão histórico da ${school.shortName}.`,
+          title: 'Crise de Barracão Sentida nas Cabines',
+          description: `Mesmo com o respeito histórico à ${school.shortName}, a crise financeira aberta comprometeu detalhes observados pelos jurados.`,
+          penaltyTenths: 0,
+        });
+      } else if (
+        (weightProfile.relevanceScore ?? 0) >= 82 &&
+        benefitOfDoubtSaves >= 2 &&
+        !isUnderprepared
+      ) {
+        incidents.push({
+          id: `inc_${school.id}_relevance_goodwill`,
+          schoolId: school.id,
+          type: 'bonus',
+          title: 'Escola Grande Bem Vista nas Cabines',
+          description: `A alta relevância e tradição da ${school.shortName} (${weightProfile.relevanceScore}/100) garantiram olhar favorável e benefício da dúvida em décimos decisivos.`,
           penaltyTenths: 0,
         });
       } else if (
@@ -939,6 +1182,16 @@ function enforceHoldingTopScoresInDivision(
   if (holdingResults.length === 0 || nonHoldingResults.length === 0) return;
 
   const reg = division.regulation;
+  const validJudgesPerQuesito =
+    reg.discardRule === 'highest_and_lowest'
+      ? Math.max(1, reg.judgeCount - 2)
+      : reg.discardRule === 'lowest'
+        ? Math.max(1, reg.judgeCount - 1)
+        : reg.judgeCount;
+  const maxPossibleTenths = ALL_QUESITOS.length * validJudgesPerQuesito * 100;
+  // Blindagem política NUNCA fabrica um gabarito perfeito artificial (270,0) — nota máxima se conquista na pista!
+  const politicalLiftCap = maxPossibleTenths - 2;
+
   const archetypeLiftPriority: Record<JudgeArchetype, number> = {
     alinhado_bastidores: 0,
     tradicionalista: 1,
@@ -948,7 +1201,13 @@ function enforceHoldingTopScoresInDivision(
 
   // Ordena protegidas por mérito original para preservar a hierarquia natural entre elas (e manter o título disputado)
   const sortedHolding = [...holdingResults].sort((a, b) => b.finalTotalTenths - a.finalTotalTenths);
-  const maxNonHoldingTotal = Math.max(...nonHoldingResults.map((r) => r.finalTotalTenths));
+  // Ordena não-membros do menor para o maior para identificar a zona real de perigo / rebaixamento
+  const sortedNonHoldingAsc = [...nonHoldingResults].sort((a, b) => a.finalTotalTenths - b.finalTotalTenths);
+  const relSlots = Math.max(1, reg.relegationCount || 1);
+  const dangerIdx = Math.min(sortedNonHoldingAsc.length - 1, relSlots);
+  const relegationZoneCeiling = sortedNonHoldingAsc[dangerIdx]?.finalTotalTenths ?? sortedNonHoldingAsc[0].finalTotalTenths;
+  const medianNonHoldingTotal =
+    sortedNonHoldingAsc[Math.floor(sortedNonHoldingAsc.length / 2)]?.finalTotalTenths ?? relegationZoneCeiling;
 
   const liftSingleEnvelope = (res: SchoolParadeResult): boolean => {
     let bestCandidate: { qId: QuesitoId; scoreIdx: number; rankKey: number } | null = null;
@@ -997,48 +1256,57 @@ function enforceHoldingTopScoresInDivision(
     return true;
   };
 
-  // 1. Eleva cada escola da Holding preservando margem realista acima das não-membros e disputa competitiva no topo
+  // 1. Garante que TODA escola da Holding fique confortavelmente fora da zona de rebaixamento,
+  //    preservando a dispersão realista de notas (sem clonar 270,0 para todas as integrantes!).
   for (let idx = 0; idx < sortedHolding.length; idx++) {
     const res = sortedHolding[idx];
-    const desiredFloor = maxNonHoldingTotal + (idx === 0 ? 4 : idx <= 3 ? 2 : 1);
+    // Escolas melhor posicionadas da Holding recebem piso um pouco acima da mediana; as de desfile mais fraco ficam seguras acima da degola
+    const tierCushion = idx === 0 ? 6 : idx <= 2 ? 4 : 2;
+    const baseAnchor = idx <= 2 ? Math.max(relegationZoneCeiling + 3, medianNonHoldingTotal) : relegationZoneCeiling;
+    const desiredFloor = Math.min(politicalLiftCap, baseAnchor + tierCushion);
     if (res.finalTotalTenths >= desiredFloor) continue;
 
     const beforeTotal = res.finalTotalTenths;
     let guard = 0;
-    while (res.finalTotalTenths < desiredFloor && guard < 180) {
+    while (res.finalTotalTenths < desiredFloor && guard < 120) {
       const prev = res.finalTotalTenths;
       if (!liftSingleEnvelope(res)) break;
       guard++;
-      if (res.finalTotalTenths === prev && guard > 120) break;
+      if (res.finalTotalTenths === prev && guard > 80) break;
     }
 
     const liftedTenths = res.finalTotalTenths - beforeTotal;
-    if (liftedTenths >= 2) {
+    if (liftedTenths >= 3) {
       const sc = schools[res.schoolId];
       res.incidents.push({
         id: `inc_${res.schoolId}_holding_shield`,
         schoolId: res.schoolId,
         type: 'bonus',
         title: 'Blindagem da Cúpula nas Cabines',
-        description: `A força política da Holding Secreta garantiu critérios favoráveis nas cabines para a ${sc?.shortName ?? 'agremiação'}, mantendo-a entre as melhores notas e longe das últimas colocações.`,
+        description: `A força política da Holding Secreta garantiu critérios favoráveis nas cabines para a ${sc?.shortName ?? 'agremiação'}, mantendo-a segura e longe da zona de rebaixamento.`,
         penaltyTenths: 0,
       });
     }
   }
 
-  // 2. Salvaguarda final: se alguma escola da Holding teve punição pesada de cronômetro e ainda empatou/ficou
-  //    abaixo de uma não-membro mesmo no teto dos envelopes, aperta décimos limítrofes da não-membro nas cabines
+  // 2. Salvaguarda final anti-rebaixamento: garante apenas que existam pelo menos `relSlots` escolas não-Holding
+  //    abaixo da pior escola da Holding (caso alguma protegida tenha sofrido punição pesada de cronômetro).
   const lowestHoldingTotal = Math.min(...holdingResults.map((r) => r.finalTotalTenths));
-  for (const nonRes of nonHoldingResults) {
+  const nonHoldingNeedBelow = Math.min(nonHoldingResults.length, relSlots);
+  const bottomCandidates = [...nonHoldingResults]
+    .sort((a, b) => a.finalTotalTenths - b.finalTotalTenths)
+    .slice(0, nonHoldingNeedBelow);
+
+  for (const nonRes of bottomCandidates) {
     let guard = 0;
-    while (nonRes.finalTotalTenths >= lowestHoldingTotal && guard < 60) {
+    while (nonRes.finalTotalTenths >= lowestHoldingTotal && guard < 40) {
       let bestTrim: { qId: QuesitoId; scoreIdx: number; rankKey: number } | null = null;
       for (const qId of ALL_QUESITOS) {
         const q = nonRes.quesitos[qId];
         if (!q) continue;
         for (let i = 0; i < q.scores.length; i++) {
           const sc = q.scores[i];
-          if (sc.value <= 95 || sc.discarded) continue;
+          if (sc.value <= 94 || sc.discarded) continue;
           const archPrio = sc.judgeArchetype ? archetypeLiftPriority[sc.judgeArchetype] : 2;
           const rankKey = archPrio * 10 + (100 - sc.value);
           if (!bestTrim || rankKey < bestTrim.rankKey) {
@@ -1066,7 +1334,7 @@ function enforceHoldingTopScoresInDivision(
           value: nextVal,
           justification:
             sc.justification ??
-            `Tirou ${loss.toFixed(1).replace('.', ',')} no ${moduleLabel} (${archLabel}): Régua rigorosa da cabine em comparação às escolas da cúpula.`,
+            `Tirou ${loss.toFixed(1).replace('.', ',')} no ${moduleLabel} (${archLabel}): Régua rigorosa da cabine na parte inferior da tabela.`,
           judgeArchetype: sc.judgeArchetype,
         };
       });

@@ -16,10 +16,12 @@ import {
   Crown,
   FastForward,
   History,
+  Landmark,
   Lock,
   Music,
   Paintbrush,
   Palette,
+  PlayCircle,
   Plus,
   RefreshCw,
   ScrollText,
@@ -36,9 +38,14 @@ import {
   SambaCandidate,
 } from '../types/carnaval';
 import {
+  DISTINCT_ENREDO_SUBTYPES,
   TOTAL_POSSIBLE_ENREDOS,
   collectGlobalUsedEnredoKeys,
+  collectGlobalUsedSubjectKeys,
+  formatHugeEnredoCount,
+  getDivisionEnredoCategoryCounts,
   getSeasonalEnredoPool,
+  isTitleAlreadyTaken,
   scaleEnredoBonus,
 } from '../data/enredos';
 import {
@@ -51,6 +58,7 @@ import {
 import { applyInflationToCost, getPriceIndex } from '../engine/economy';
 import {
   PLAYER_CARNAVALESCO_ID,
+  canCarnavalescoLeaveSchool,
   generateCarnavalescoExternalOffers,
   getEffectivePlayerRole,
 } from '../engine/career';
@@ -59,9 +67,16 @@ import { getSchoolPresidentName } from '../engine/council';
 import { evaluateParadeSlotProfile } from '../engine/paradeOrder';
 import { getSchoolPayroll } from '../engine/market';
 import { formatCurrency, formatCurrencyFull } from '../engine/scoring';
+import { PlayerBoardActionType } from '../engine/schoolBoard';
+import {
+  YOUTUBE_TREND_META,
+  formatYoutubeViews,
+  getSchoolYoutubeRankingEntry,
+} from '../engine/youtubeSambaRanking';
 import { CarnavalescoHistoryContent } from './CarnavalescoHistoryModal';
 import { SchoolAlmanacView } from './SchoolAlmanacView';
 import { FinanceAndInfraPanel } from './FinanceAndInfraPanel';
+import { SchoolBoardPanel } from './SchoolBoardPanel';
 import { SchoolCrest } from './SchoolCrest';
 import { SchoolQuadraPanel } from './SchoolQuadraPanel';
 
@@ -93,6 +108,7 @@ interface SchoolDashboardProps {
   onGoToLeagueFund?: () => void;
   onGoToRegulation?: () => void;
   onGoToParadeOrder?: () => void;
+  onGoToYoutubeRanking?: () => void;
   onUpgradeInfra?: (schoolId: string, kind: 'barracao' | 'quadra' | 'socio') => void;
   onRespondSponsorProposal?: (proposalId: string, accept: boolean) => void;
   onTakeLoan?: (schoolId: string, bankName: string, amount: number, termYears: number) => void;
@@ -105,6 +121,11 @@ interface SchoolDashboardProps {
     recommendedSambaId?: string | null;
   }) => void;
   onInspectCarnavalesco?: (proId: string) => void;
+  onBoardAction?: (
+    schoolId: string,
+    action: PlayerBoardActionType,
+    preferredProfile?: string
+  ) => { ok: boolean; message: string };
 }
 
 export function SchoolDashboard({
@@ -130,6 +151,7 @@ export function SchoolDashboard({
   onGoToLeagueFund,
   onGoToRegulation,
   onGoToParadeOrder,
+  onGoToYoutubeRanking,
   onUpgradeInfra,
   onRespondSponsorProposal,
   onTakeLoan,
@@ -138,6 +160,7 @@ export function SchoolDashboard({
   onBreakPatronTies,
   onUpdateBarracaoPlan,
   onInspectCarnavalesco,
+  onBoardAction,
 }: SchoolDashboardProps) {
   const school = state.schools[schoolId];
   const division = state.divisions[school.divisionId];
@@ -166,7 +189,7 @@ export function SchoolDashboard({
   const monthBlockers = useMemo(() => getMonthBlockingReasons(state), [state]);
 
   const [subTab, setSubTab] = useState<
-    'overview' | 'quadra' | 'enredo' | 'samba' | 'barracao' | 'finance' | 'career'
+    'overview' | 'quadra' | 'diretoria' | 'enredo' | 'samba' | 'barracao' | 'finance' | 'career'
   >('overview');
 
   useEffect(() => {
@@ -223,11 +246,26 @@ export function SchoolDashboard({
     [state.schools, division.id]
   );
 
+  const usedGlobalTitles = useMemo(
+    () =>
+      collectGlobalUsedEnredoKeys(
+        state.schools,
+        state.retiredEnredoTitles,
+        school.id
+      ),
+    [state.schools, state.retiredEnredoTitles, school.id]
+  );
+
+  const divisionEnredoStats = useMemo(
+    () => getDivisionEnredoCategoryCounts(state.schools, division.id, school.id),
+    [state.schools, division.id, school.id]
+  );
+
   const seasonalEnredos = useMemo(() => {
     const usedBySchoolIds = new Set((school.enredoHistory ?? []).map((h) => h.enredoId));
-    const usedGlobalTitles = collectGlobalUsedEnredoKeys(
+    const usedSubjectCtx = collectGlobalUsedSubjectKeys(
       state.schools,
-      state.retiredEnredoTitles,
+      state.retiredSubjectKeys,
       school.id
     );
     const pool = getSeasonalEnredoPool(
@@ -236,7 +274,8 @@ export function SchoolDashboard({
       usedBySchoolIds,
       usedGlobalTitles,
       state.enredoPoolSeed ?? 0,
-      4
+      4,
+      usedSubjectCtx
     );
     if (prep.enredo && !pool.some((e) => e.id === prep.enredo!.id)) {
       return [prep.enredo, ...pool];
@@ -245,10 +284,11 @@ export function SchoolDashboard({
   }, [
     state.year,
     state.schools,
-    state.retiredEnredoTitles,
+    state.retiredSubjectKeys,
     state.enredoPoolSeed,
     school.id,
     school.enredoHistory,
+    usedGlobalTitles,
     prep.enredo,
   ]);
 
@@ -297,9 +337,14 @@ export function SchoolDashboard({
       (Math.min(10, prep.ensaiosCount) / 10) * 10
   );
 
+  const isCustomTitleDuplicate = useMemo(
+    () => isTitleAlreadyTaken(customTitle, usedGlobalTitles),
+    [customTitle, usedGlobalTitles]
+  );
+
   const handleCreateCustomEnredo = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customTitle.trim()) return;
+    if (!customTitle.trim() || isCustomTitleDuplicate) return;
     const isSponsored = customCategory === 'patrocinado';
     const custom: EnredoOption = {
       id: `custom_${Date.now()}`,
@@ -308,6 +353,7 @@ export function SchoolDashboard({
         customSynopsis.trim() ||
         `Enredo autoral desenvolvido pelo departamento cultural da ${school.shortName} para o Carnaval ${state.year}.`,
       category: customCategory,
+      subType: 'Autoral Exclusivo',
       potencialEnredo: isSponsored ? 82 : 91,
       potencialVisual: 91,
       potencialComunidade: isSponsored ? 81 : 90,
@@ -354,6 +400,7 @@ export function SchoolDashboard({
     school.promotionAdaptation && !school.promotionAdaptation.settled
       ? school.promotionAdaptation
       : null;
+  const playerYoutubeEntry = getSchoolYoutubeRankingEntry(state, school.id);
   const hasAttentionItems =
     Boolean(isPresident && presidency?.impeachmentPending) ||
     Boolean(isPresident && !presidency?.impeachmentPending && presidency?.electionPending) ||
@@ -363,6 +410,7 @@ export function SchoolDashboard({
     Boolean(pendingRegProposal) ||
     hasOpenParadeDrawWindow ||
     Boolean(activePromotionAdaptation) ||
+    Boolean(playerYoutubeEntry) ||
     (state.phase === 'preparation' && monthBlockers.length > 0);
 
   return (
@@ -829,6 +877,42 @@ export function SchoolDashboard({
               )}
             </div>
           )}
+          {playerYoutubeEntry && (
+            <div className="flex flex-col gap-2.5 bg-rose-500/[0.05] px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-2.5">
+                <PlayCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                <div className="text-[#E6E3DC]">
+                  <strong className="font-semibold text-rose-300">
+                    Ranking YouTube de Janeiro ({division.shortName}):
+                  </strong>{' '}
+                  A {school.shortName} ficou em{' '}
+                  <strong className="font-mono tabular-nums text-[#F2D675]">
+                    {playerYoutubeEntry.rank}º lugar
+                  </strong>{' '}
+                  com{' '}
+                  <strong className="font-mono tabular-nums">
+                    {formatYoutubeViews(playerYoutubeEntry.views)}
+                  </strong>{' '}
+                  plays ({YOUTUBE_TREND_META[playerYoutubeEntry.trendTag].label}
+                  {playerYoutubeEntry.paradeSambaBoost !== 0
+                    ? ` · ${
+                        playerYoutubeEntry.paradeSambaBoost > 0 ? '+' : ''
+                      }${playerYoutubeEntry.paradeSambaBoost.toFixed(2).replace('.', ',')} pts na avenida`
+                    : ''}
+                  ).
+                </div>
+              </div>
+              {onGoToYoutubeRanking && (
+                <button
+                  type="button"
+                  onClick={onGoToYoutubeRanking}
+                  className="shrink-0 rounded-md border border-rose-400/40 bg-rose-500/15 px-3 py-1.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25 whitespace-nowrap cursor-pointer"
+                >
+                  Ver Ranking YouTube →
+                </button>
+              )}
+            </div>
+          )}
         </section>
       )}
 
@@ -837,6 +921,7 @@ export function SchoolDashboard({
         {[
           { id: 'overview', label: 'Visão Geral', badge: '', icon: Users },
           { id: 'quadra', label: 'Quadra', badge: '', icon: Building2 },
+          { id: 'diretoria', label: 'Diretoria', badge: '', icon: Landmark },
           {
             id: 'enredo',
             label: 'Enredo',
@@ -914,6 +999,16 @@ export function SchoolDashboard({
           readOnly={isCarnavalesco || isLocked}
           onUpgradeInfra={onUpgradeInfra}
           onGoToFinance={!isCarnavalesco ? () => setSubTab('finance') : undefined}
+        />
+      )}
+
+      {/* ABA: DIRETORIA INTERNA (VICE, EXECUTIVA, CONSELHO, SECRETARIA) */}
+      {subTab === 'diretoria' && (
+        <SchoolBoardPanel
+          state={state}
+          schoolId={school.id}
+          readOnly={isCarnavalesco || isLocked}
+          onBoardAction={onBoardAction}
         />
       )}
 
@@ -1380,7 +1475,10 @@ export function SchoolDashboard({
                     </div>
                   )}
 
-                {carnavalescoOfferBundle.offers.length > 0 && (
+                {carnavalescoOfferBundle.offers.length > 0 && (() => {
+                  const playerLeaveCheck = canCarnavalescoLeaveSchool(state, null, career);
+                  const offerSignLocked = !playerLeaveCheck.allowed;
+                  return (
                   <div className="mt-4 border-t border-white/6 pt-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-medium text-[#F1EFEA]">
@@ -1390,6 +1488,14 @@ export function SchoolDashboard({
                         {carnavalescoOfferBundle.offers.length}
                       </span>
                     </div>
+                    {offerSignLocked && (
+                      <div className="mt-2 flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] leading-snug text-amber-200">
+                        <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+                        <span>
+                          Vínculo ativo até {career.contractEndYear}: você só poderá assinar com outra escola após o fim da apuração ou o término do contrato.
+                        </span>
+                      </div>
+                    )}
                     {carnavalescoOfferBundle.visibilityNote && (
                       <p className="mt-1 text-[11px] leading-relaxed text-[#98A0B3]">
                         {carnavalescoOfferBundle.visibilityNote}
@@ -1440,16 +1546,21 @@ export function SchoolDashboard({
                               </div>
                               <button
                                 type="button"
-                                disabled={state.phase === 'apuracao'}
+                                disabled={state.phase === 'apuracao' || offerSignLocked}
                                 onClick={() =>
                                   onAcceptCarnavalescoOffer?.(offer.schoolId, {
                                     salary: offer.offeredSalary,
                                     contractYears: offer.contractYears,
                                   })
                                 }
+                                title={
+                                  offerSignLocked
+                                    ? 'Disponível somente após o fim da apuração ou término contratual'
+                                    : undefined
+                                }
                                 className="rounded border border-[#D4AF37]/50 px-2 py-1 text-[11px] font-medium text-[#F2D675] hover:bg-[#D4AF37] hover:text-[#090B10] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
                               >
-                                Assinar
+                                {offerSignLocked ? 'Bloqueado' : 'Assinar'}
                               </button>
                             </div>
                             <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-white/5 pt-1.5 font-mono text-[10px] tabular-nums text-[#C6CBD6]">
@@ -1481,7 +1592,8 @@ export function SchoolDashboard({
                       })}
                     </div>
                   </div>
-                )}
+                  );
+                })()}
               </div>
               );
             })()}
@@ -1744,17 +1856,29 @@ export function SchoolDashboard({
             <>
               <p className="text-xs text-[#98A0B3]">
                 Pauta rotativa do Carnaval {state.year} ·{' '}
-                <span className="font-mono text-[#F2D675]">
-                  {TOTAL_POSSIBLE_ENREDOS.toLocaleString('pt-BR')}
+                <span
+                  title={`${TOTAL_POSSIBLE_ENREDOS.toLocaleString('pt-BR')} combinações únicas de títulos`}
+                  className="font-mono font-semibold text-[#F2D675]"
+                >
+                  {formatHugeEnredoCount(TOTAL_POSSIBLE_ENREDOS)}
                 </span>{' '}
-                enredos possíveis (clássicos e inéditos) · Temas já usados pela {school.shortName}{' '}
-                ou por rivais do {division.shortName} são filtrados automaticamente.
+                enredos inéditos em{' '}
+                <strong className="text-[#E6E3DC]">{DISTINCT_ENREDO_SUBTYPES.length} vertentes temáticas</strong> ·{' '}
+                <span className="font-mono text-[#C6CBD6]">
+                  {usedGlobalTitles.size.toLocaleString('pt-BR')}
+                </span>{' '}
+                temas antigos ou já usados por outras escolas bloqueados automaticamente.
               </p>
 
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
                 {filteredEnredos.map((enr) => {
                   const selected = prep.enredo?.id === enr.id;
                   const bonus = scaleEnredoBonus(enr, division.tier);
+                  const catInDiv = divisionEnredoStats.counts[enr.category] ?? 0;
+                  const isFreshInDiv = divisionEnredoStats.totalAssigned >= 3 && catInDiv === 0;
+                  const isCrowdedInDiv =
+                    divisionEnredoStats.divisionSize > 0 &&
+                    catInDiv >= Math.max(4, Math.ceil(divisionEnredoStats.divisionSize * 0.4));
                   return (
                     <div
                       key={enr.id}
@@ -1765,15 +1889,28 @@ export function SchoolDashboard({
                       }`}
                     >
                       <div>
-                        <div className="flex items-center justify-between text-xs text-[#98A0B3]">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-[#98A0B3]">
                           <span className="text-[#D4AF37]">
                             {ENREDO_CATEGORY_LABELS[enr.category]}
+                            {enr.subType ? ` · ${enr.subType}` : ''}
                           </span>
-                          {bonus > 0 && (
-                            <span className="font-mono tabular-nums text-emerald-400">
-                              +{formatCurrency(bonus)}
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1.5">
+                            {isFreshInDiv && (
+                              <span className="rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                Inédito no grupo
+                              </span>
+                            )}
+                            {isCrowdedInDiv && (
+                              <span className="rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                                Saturado ({catInDiv})
+                              </span>
+                            )}
+                            {bonus > 0 && (
+                              <span className="font-mono tabular-nums text-emerald-400">
+                                +{formatCurrency(bonus)}
+                              </span>
+                            )}
+                          </div>
                         </div>
                         <h3 className="mt-2 text-base font-semibold text-[#F1EFEA]">{enr.title}</h3>
                         <p className="mt-1.5 text-xs leading-relaxed text-[#98A0B3]">
@@ -1859,11 +1996,18 @@ export function SchoolDashboard({
                 />
                 <button
                   type="submit"
-                  className="rounded-lg bg-[#D4AF37] px-4 py-2 text-sm font-semibold text-[#090B10] hover:bg-[#E4C252] cursor-pointer"
+                  disabled={!customTitle.trim() || isCustomTitleDuplicate}
+                  className="rounded-lg bg-[#D4AF37] px-4 py-2 text-sm font-semibold text-[#090B10] hover:bg-[#E4C252] disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
                 >
                   {isPresident ? 'Impor Enredo próprio' : 'Lançar Enredo'}
                 </button>
               </div>
+              {isCustomTitleDuplicate && (
+                <p className="mt-2.5 text-xs font-medium text-amber-300">
+                  Este título já foi utilizado em um Carnaval anterior ou por outra agremiação.
+                  Escolha um título inédito para manter a rotatividade oficial da liga.
+                </p>
+              )}
             </form>
           )}
         </div>
@@ -1935,6 +2079,61 @@ export function SchoolDashboard({
                 </div>
                 <p className="mt-0.5 text-emerald-100/90">{prep.sambaChosenByDirector.rationale}</p>
               </div>
+            </div>
+          )}
+
+          {playerYoutubeEntry && (
+            <div className="flex flex-col gap-3 rounded-xl border border-rose-500/30 bg-[#121622] p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1 font-semibold text-rose-300">
+                    <PlayCircle className="h-3.5 w-3.5" />
+                    Desempenho no YouTube (Janeiro/{state.year})
+                  </span>
+                  <span className="font-mono font-bold tabular-nums text-[#F2D675]">
+                    {playerYoutubeEntry.rank}º no {division.shortName}
+                  </span>
+                  <span
+                    className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${YOUTUBE_TREND_META[playerYoutubeEntry.trendTag].badgeClass}`}
+                  >
+                    {YOUTUBE_TREND_META[playerYoutubeEntry.trendTag].label}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-[#D8DDE8]">
+                  <span>{formatYoutubeViews(playerYoutubeEntry.views)} plays</span>
+                  <span>·</span>
+                  <span>{formatYoutubeViews(playerYoutubeEntry.likes)} curtidas</span>
+                  <span>·</span>
+                  <span>Replay {playerYoutubeEntry.replayRatePct}%</span>
+                  <span>·</span>
+                  <span
+                    className={
+                      playerYoutubeEntry.paradeSambaBoost > 0
+                        ? 'text-emerald-300'
+                        : playerYoutubeEntry.paradeSambaBoost < 0
+                          ? 'text-rose-300'
+                          : 'text-[#98A0B3]'
+                    }
+                  >
+                    Avenida:{' '}
+                    {playerYoutubeEntry.paradeSambaBoost > 0
+                      ? `+${playerYoutubeEntry.paradeSambaBoost.toFixed(2).replace('.', ',')} pts`
+                      : playerYoutubeEntry.paradeSambaBoost < 0
+                        ? `${playerYoutubeEntry.paradeSambaBoost.toFixed(2).replace('.', ',')} pts`
+                        : 'Neutro'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#98A0B3]">{playerYoutubeEntry.analystVerdict}</p>
+              </div>
+              {onGoToYoutubeRanking && (
+                <button
+                  type="button"
+                  onClick={onGoToYoutubeRanking}
+                  className="shrink-0 rounded-lg border border-rose-400/40 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/25 whitespace-nowrap cursor-pointer"
+                >
+                  Abrir Ranking Completo →
+                </button>
+              )}
             </div>
           )}
 

@@ -5,7 +5,9 @@
 
 import {
   collectGlobalUsedEnredoKeys,
+  collectGlobalUsedSubjectKeys,
   generateSambaCandidates,
+  getDivisionEnredoCategoryCounts,
   getSeasonalEnredoPool,
   scaleEnredoBonus,
 } from '../data/enredos';
@@ -45,6 +47,12 @@ import {
 import { imposeCarnavalescoAutoredEnredo, runMonthlyAiBarracaoTick } from './season';
 import { chooseSambaByCarnavalDirector } from './sambaDirector';
 import { formatCurrency } from './scoring';
+import {
+  YOUTUBE_RANKING_MONTH,
+  formatYoutubeViews,
+  getSchoolYoutubeRankingEntry,
+  publishJanuaryYoutubeSambaRankings,
+} from './youtubeSambaRanking';
 
 export type CalendarStageId =
   | 'segmentos'
@@ -222,10 +230,10 @@ export const CARNAVAL_SCHEDULE: CarnavalMonthInfo[] = [
     fullName: 'Janeiro',
     yearOffset: 0,
     stageId: 'ensaios',
-    stageLabel: 'Ensaios Técnicos',
-    headline: 'Ensaios Técnicos no Sambódromo',
+    stageLabel: 'Ensaios & YouTube',
+    headline: 'Ensaios Técnicos & Ranking YouTube dos Sambas-Enredo',
     description:
-      'Testes de cronômetro, iluminação LED, acoplamento e canto oficial na avenida antes do grande dia.',
+      'Sai o ranking oficial dos sambas mais ouvidos no YouTube em todas as divisões! Testes de cronômetro, iluminação e canto oficial na avenida.',
     windows: { market: false, enredo: false, samba: false, barracao: true, ensaios: true, parade: false },
     suggestedAction: 'barracao',
     suggestedActionLabel: 'Fazer Ensaios',
@@ -515,6 +523,16 @@ export function advancePreparationMonth(
         workingState.retiredEnredoTitles,
         playerSchool.id
       );
+      const subjCtx = collectGlobalUsedSubjectKeys(
+        workingState.schools,
+        workingState.retiredSubjectKeys,
+        playerSchool.id
+      );
+      const divInfo = getDivisionEnredoCategoryCounts(
+        workingState.schools,
+        playerSchool.divisionId,
+        playerSchool.id
+      );
       const imposed = imposeCarnavalescoAutoredEnredo({
         school: playerSchool,
         division: div,
@@ -523,6 +541,12 @@ export function advancePreparationMonth(
         usedGlobalTitles,
         professionals: workingState.professionals,
         allowAiPresidentOverride: false,
+        rotationContext: {
+          activeSubjectKeys: subjCtx.activeThisSeason,
+          retiredSubjectKeys: subjCtx.recentRetired,
+          divisionCategoryCounts: divInfo.counts,
+          divisionSize: divInfo.divisionSize,
+        },
       });
       enredo = imposed.enredo;
       enredoImposedBy = imposed.enredoImposedBy;
@@ -550,13 +574,19 @@ export function advancePreparationMonth(
         workingState.retiredEnredoTitles,
         playerSchool.id
       );
+      const subjCtx = collectGlobalUsedSubjectKeys(
+        workingState.schools,
+        workingState.retiredSubjectKeys,
+        playerSchool.id
+      );
       const pool = getSeasonalEnredoPool(
         state.year,
         playerSchool.id,
         usedBySchoolIds,
         usedGlobalTitles,
         state.enredoPoolSeed ?? 0,
-        3
+        3,
+        subjCtx
       );
       const picked = pool[0];
       if (picked) {
@@ -764,9 +794,24 @@ export function advancePreparationMonth(
   const afterMidMarket = runMidSeasonMarketPressureAI(afterBinaryAi);
   const { nextState: afterHomeostasis } = runMathematicalHomeostasis(afterMidMarket, 'monthly');
 
+  let finalState = syncPlayerCarnavalescoOwnership(afterHomeostasis);
+  let finalSummary = summary;
+
+  // Todo mês de Janeiro (mês 11): publica o Ranking Oficial dos Sambas-Enredo Mais Ouvidos no YouTube em TODAS as divisões!
+  if (nextIdx === YOUTUBE_RANKING_MONTH) {
+    const ytRes = publishJanuaryYoutubeSambaRankings(finalState);
+    finalState = ytRes.nextState;
+    if (ytRes.publishedNow && finalState.playerSchoolId && !finalState.directorMode) {
+      const pEntry = getSchoolYoutubeRankingEntry(finalState, finalState.playerSchoolId);
+      if (pEntry) {
+        finalSummary = `${summary} · YouTube Janeiro: ${pEntry.schoolShortName} em ${pEntry.rank}º no ${pEntry.divisionShortName} (${formatYoutubeViews(pEntry.views)} plays)!`;
+      }
+    }
+  }
+
   return {
-    nextState: syncPlayerCarnavalescoOwnership(afterHomeostasis),
-    summary,
+    nextState: finalState,
+    summary: finalSummary,
   };
 }
 

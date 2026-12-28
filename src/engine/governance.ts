@@ -826,7 +826,15 @@ export function proposeInterLeaguePromotionAccord(
     };
   }
 
+  const lowerSchools = Object.values(state.schools).filter((s) => s.divisionId === lowerDivisionId);
   const req = clamp(Math.round(requestedPromotionCount), 1, 4);
+  if (lowerSchools.length <= 12 && req >= 2) {
+    return {
+      nextState: state,
+      ok: false,
+      message: `O ${lower.shortName} possui ${lowerSchools.length} escolas (≤ 12): acesso de 2 ou mais agremiações só é permitido em divisões com 13 ou mais participantes.`,
+    };
+  }
   if (req === lower.regulation.promotionCount) {
     return {
       nextState: state,
@@ -852,7 +860,6 @@ export function proposeInterLeaguePromotionAccord(
     };
   }
 
-  const lowerSchools = Object.values(state.schools).filter((s) => s.divisionId === lowerDivisionId);
   const proposerSchool =
     options?.proposerSchoolId && isSchoolInDivision(state, options.proposerSchoolId, lowerDivisionId)
       ? state.schools[options.proposerSchoolId]

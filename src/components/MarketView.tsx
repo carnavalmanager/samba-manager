@@ -6,7 +6,9 @@
 import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Flame,
+  GraduationCap,
   History,
   Lock,
   RefreshCw,
@@ -14,10 +16,12 @@ import {
   TrendingUp,
   UserMinus,
   UserPlus,
+  Users,
 } from 'lucide-react';
 import {
   ALL_STAFF_ROLES,
   GameState,
+  MspbAcademyMethodology,
   Professional,
   STAFF_ROLE_LABELS,
   StaffRole,
@@ -25,6 +29,10 @@ import {
 import { getCurrentMonthInfo, getMonthCalendarYear } from '../engine/calendar';
 import { getSchoolPresidentName } from '../engine/council';
 import { getPriceIndex } from '../engine/economy';
+import {
+  canCarnavalescoLeaveSchool,
+  canSchoolRequestCarnavalescoRenewal,
+} from '../engine/career';
 import {
   evaluateContractQuote,
   evaluateRenewalQuote,
@@ -36,6 +44,8 @@ import {
   formatQuesitoAvg,
 } from '../engine/carnavalescoHistory';
 import { formatCurrency } from '../engine/scoring';
+import { MspbAcademyPanel } from './MspbAcademyPanel';
+import { CarnavalescoGenerationPanel } from './CarnavalescoGenerationPanel';
 
 interface MarketViewProps {
   state: GameState;
@@ -45,6 +55,14 @@ interface MarketViewProps {
   onRenew: (schoolId: string, proId: string, years: number, acceptRaise?: boolean) => void;
   onRespondStaffPoachOffer?: (offerId: string, matchSalary: boolean) => void;
   onInspectCarnavalesco?: (proId: string) => void;
+  onUpgradeAcademy?: () => void;
+  onChangeAcademyMethodology?: (methodology: MspbAcademyMethodology) => void;
+  onRunAcademyIntensiveCamp?: () => void;
+  onPromoteAcademyApprentice?: (apprenticeId: string) => void;
+  onReleaseAcademyApprentice?: (apprenticeId: string) => void;
+  onPoachAcademyApprentice?: (fromSchoolId: string, apprenticeId: string) => void;
+  onSponsorNewGenCarnavalesco?: (prospectId: string) => void;
+  onHireNewGenCarnavalesco?: (prospectId: string) => void;
 }
 
 const ATTR_LABELS: Record<string, string> = {
@@ -78,8 +96,17 @@ export function MarketView({
   onRenew,
   onRespondStaffPoachOffer,
   onInspectCarnavalesco,
+  onUpgradeAcademy,
+  onChangeAcademyMethodology,
+  onRunAcademyIntensiveCamp,
+  onPromoteAcademyApprentice,
+  onReleaseAcademyApprentice,
+  onPoachAcademyApprentice,
+  onSponsorNewGenCarnavalesco,
+  onHireNewGenCarnavalesco,
 }: MarketViewProps) {
   const school = state.schools[schoolId];
+  const [subView, setSubView] = useState<'market' | 'academy' | 'new_gen'>('market');
   const [roleFilter, setRoleFilter] = useState<StaffRole | 'all'>('all');
   const [scope, setScope] = useState<'roster' | 'free' | 'all'>('free');
   const [cityFilter, setCityFilter] = useState<'all' | 'RJ' | 'SP'>('all');
@@ -168,6 +195,41 @@ export function MarketView({
     isCarnavalesco ||
     (marketWindowClosed && !isSelectedRoleVacant);
 
+  const selectedCarnRenewCheck: { allowed: boolean; reason?: string } =
+    selectedPro && selectedPro.schoolId === school.id && selectedPro.role === 'carnavalesco'
+      ? canSchoolRequestCarnavalescoRenewal(state, selectedPro)
+      : { allowed: true };
+  const selectedCarnLeaveCheck: { allowed: boolean; reason?: string } =
+    selectedPro && selectedPro.role === 'carnavalesco' && selectedPro.schoolId
+      ? canCarnavalescoLeaveSchool(state, selectedPro)
+      : { allowed: true };
+  const currentSchoolCarn = useMemo(
+    () =>
+      Object.values(state.professionals).find(
+        (p) => p.schoolId === school.id && p.role === 'carnavalesco'
+      ) ?? null,
+    [state.professionals, school.id]
+  );
+  const currentCarnReplaceCheck: { allowed: boolean; reason?: string } =
+    selectedPro &&
+    selectedPro.role === 'carnavalesco' &&
+    selectedPro.schoolId !== school.id &&
+    currentSchoolCarn
+      ? canCarnavalescoLeaveSchool(state, currentSchoolCarn)
+      : { allowed: true };
+
+  const carnRenewLocked = !selectedCarnRenewCheck.allowed;
+  const carnFireLocked = selectedPro?.schoolId === school.id && !selectedCarnLeaveCheck.allowed;
+  const carnHireLocked =
+    selectedPro?.role === 'carnavalesco' &&
+    selectedPro.schoolId !== school.id &&
+    (!selectedCarnLeaveCheck.allowed || !currentCarnReplaceCheck.allowed);
+  const carnHireLockReason = !selectedCarnLeaveCheck.allowed
+    ? selectedCarnLeaveCheck.reason
+    : !currentCarnReplaceCheck.allowed
+      ? `Seu carnavalesco atual (${currentSchoolCarn?.name}) só pode sair após o fim da apuração ou término do contrato.`
+      : undefined;
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
@@ -176,8 +238,8 @@ export function MarketView({
             Mercado de Segmentos
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-[#98A0B3]">
-            Negocie profissionais sob concorrência acirrada: no mercado manda o dinheiro — quem der
-            mais leva, e profissionais sob contrato podem rescindir de repente diante de propostas maiores.
+            Negocie profissionais sob concorrência acirrada: em disputas quentes, os segmentos
+            ponderam salário e relevância da escola. Carnavalescos cumprem contrato até o fim da apuração ou término contratual.
           </p>
         </div>
 
@@ -202,6 +264,60 @@ export function MarketView({
         </div>
       </div>
 
+      {/* Sub-navegação: Mercado | Academia MS/PB | Nova Geração de Carnavalescos */}
+      <div className="flex items-center gap-1 overflow-x-auto border-b border-[#222836] no-scrollbar touch-scroll-x">
+        {[
+          { id: 'market' as const, label: 'Mercado & Elenco', icon: Users },
+          { id: 'academy' as const, label: 'Academia MS/PB da Comunidade', icon: GraduationCap },
+          { id: 'new_gen' as const, label: 'Dossiê: Nova Geração de Carnavalescos', icon: BookOpen },
+        ].map((item) => {
+          const Icon = item.icon;
+          const active = subView === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setSubView(item.id)}
+              className={`inline-flex min-h-[42px] items-center gap-2 border-b-2 px-4 py-2.5 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                active
+                  ? 'border-[#D4AF37] text-[#F2D675]'
+                  : 'border-transparent text-[#98A0B3] hover:text-[#F1EFEA]'
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {subView === 'academy' && (
+        <MspbAcademyPanel
+          state={state}
+          schoolId={schoolId}
+          isLocked={state.phase === 'apuracao' || isCarnavalesco}
+          onUpgradeAcademy={() => onUpgradeAcademy?.()}
+          onChangeMethodology={(m) => onChangeAcademyMethodology?.(m)}
+          onRunIntensiveCamp={() => onRunAcademyIntensiveCamp?.()}
+          onPromoteApprentice={(id) => onPromoteAcademyApprentice?.(id)}
+          onReleaseApprentice={(id) => onReleaseAcademyApprentice?.(id)}
+          onPoachApprentice={(fromId, id) => onPoachAcademyApprentice?.(fromId, id)}
+        />
+      )}
+
+      {subView === 'new_gen' && (
+        <CarnavalescoGenerationPanel
+          state={state}
+          schoolId={schoolId}
+          isLocked={state.phase === 'apuracao' || isCarnavalesco}
+          onSponsorProspect={(id) => onSponsorNewGenCarnavalesco?.(id)}
+          onHireProspect={(id) => onHireNewGenCarnavalesco?.(id)}
+          onInspectCarnavalesco={onInspectCarnavalesco}
+        />
+      )}
+
+      {subView === 'market' && (
+      <div className="space-y-5">
       {/* Termômetro de Competitividade e Inflação do Mercado de Segmentos */}
       <section className="flex flex-col gap-3 rounded-xl border border-[#222836] bg-[#10131B] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-2.5 min-w-0">
@@ -600,7 +716,7 @@ export function MarketView({
                 </div>
               )}
 
-              {(selectedPro.lastQuesitoNote || selectedPro.lastDecisionSummary) && (
+              {(selectedPro.lastQuesitoNote || selectedPro.lastDecisionSummary || selectedPro.lastPriceDeltaReason) && (
                 <div className="space-y-1.5 border-t border-white/[0.06] pt-3 text-xs">
                   {selectedPro.lastQuesitoNote && (
                     <div>
@@ -616,6 +732,20 @@ export function MarketView({
                       >
                         {selectedPro.lastQuesitoNote}
                       </div>
+                    </div>
+                  )}
+                  {selectedPro.lastPriceDeltaReason && (
+                    <div
+                      className={`text-[11px] font-medium ${
+                        (selectedPro.lastSeasonPriceDeltaPct ?? 0) > 0
+                          ? 'text-amber-300'
+                          : (selectedPro.lastSeasonPriceDeltaPct ?? 0) < 0
+                            ? 'text-sky-300'
+                            : 'text-[#98A0B3]'
+                      }`}
+                    >
+                      <span className="text-[#C6CBD6]">Cotação pós-apuração:</span>{' '}
+                      {selectedPro.lastPriceDeltaReason}
                     </div>
                   )}
                   {selectedPro.lastDecisionSummary && (
@@ -733,6 +863,18 @@ export function MarketView({
                         </span>
                       </div>
 
+                      {typeof renewalQuote.schoolRelevanceScore === 'number' && (
+                        <div className="flex items-center justify-between pt-1 text-[11px]">
+                          <span className="text-[#98A0B3]">Relevância da escola</span>
+                          <span className="font-mono font-semibold text-[#F2D675]">
+                            {renewalQuote.schoolRelevanceScore}/100
+                            {renewalQuote.schoolRelevanceLabel
+                              ? ` · ${renewalQuote.schoolRelevanceLabel}`
+                              : ''}
+                          </span>
+                        </div>
+                      )}
+
                       {renewalQuote.factors.length > 0 && (
                         <div className="space-y-1 border-t border-white/[0.06] pt-2">
                           <div className="text-[10px] font-medium uppercase tracking-wider text-[#7B849B]">
@@ -758,12 +900,23 @@ export function MarketView({
                       )}
                     </div>
 
+                    {carnRenewLocked && (
+                      <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                        <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+                        <span>
+                          {selectedCarnRenewCheck.reason ??
+                            'A renovação de carnavalesco só é liberada quando o contrato chega ao fim.'}
+                        </span>
+                      </div>
+                    )}
+
                     <div className="flex items-center justify-between text-xs">
                       <span className="text-[#98A0B3]">Duração da renovação</span>
                       <select
                         value={contractYears}
+                        disabled={carnRenewLocked}
                         onChange={(e) => setContractYears(Number(e.target.value))}
-                        className="rounded border border-[#252B3B] bg-[#0B0E14] px-2 py-1 text-xs text-[#F1EFEA]"
+                        className="rounded border border-[#252B3B] bg-[#0B0E14] px-2 py-1 text-xs text-[#F1EFEA] disabled:opacity-40"
                       >
                         <option value={1}>1 ano</option>
                         <option value={2}>2 anos</option>
@@ -775,17 +928,18 @@ export function MarketView({
                       <div className="space-y-2">
                         <button
                           type="button"
-                          disabled={isLocked}
+                          disabled={isLocked || carnRenewLocked}
                           onClick={() => onRenew(school.id, selectedPro.id, contractYears, true)}
                           className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#D4AF37] px-3.5 py-2.5 text-xs font-semibold text-[#090B10] hover:bg-[#E4C252] disabled:opacity-40 cursor-pointer"
                         >
                           <RefreshCw className="h-3.5 w-3.5" />
-                          Aceitar Aumento ({formatCurrency(renewalQuote.demandedSalary)} ·{' '}
-                          {renewalQuote.acceptChanceWithRaise}% aceite)
+                          {carnRenewLocked
+                            ? 'Renovação liberada ao fim do contrato'
+                            : `Aceitar Aumento (${formatCurrency(renewalQuote.demandedSalary)} · ${renewalQuote.acceptChanceWithRaise}% aceite)`}
                         </button>
                         <button
                           type="button"
-                          disabled={isLocked}
+                          disabled={isLocked || carnRenewLocked}
                           onClick={() => onRenew(school.id, selectedPro.id, contractYears, false)}
                           className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#252B3B] bg-[#161B26] px-3.5 py-2 text-xs font-medium text-[#C6CBD6] hover:border-amber-400/50 hover:text-[#F7F5F0] disabled:opacity-40 cursor-pointer"
                         >
@@ -795,25 +949,31 @@ export function MarketView({
                     ) : (
                       <button
                         type="button"
-                        disabled={isLocked}
+                        disabled={isLocked || carnRenewLocked}
                         onClick={() => onRenew(school.id, selectedPro.id, contractYears, true)}
                         className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#D4AF37] px-4 py-2.5 text-xs font-semibold text-[#090B10] hover:bg-[#E4C252] disabled:opacity-40 cursor-pointer"
                       >
                         <RefreshCw className="h-3.5 w-3.5" />
-                        Renovar (+{contractYears}a · {formatCurrency(renewalQuote.demandedSalary)} ·{' '}
-                        {renewalQuote.acceptChanceWithRaise}%)
+                        {carnRenewLocked
+                          ? 'Renovação liberada ao fim do contrato'
+                          : `Renovar (+${contractYears}a · ${formatCurrency(renewalQuote.demandedSalary)} · ${renewalQuote.acceptChanceWithRaise}%)`}
                       </button>
                     )}
 
                     <button
                       type="button"
-                      disabled={isLocked}
+                      disabled={isLocked || carnFireLocked}
                       onClick={() => onFire(school.id, selectedPro.id)}
                       className="flex w-full items-center justify-center gap-2 rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 hover:bg-red-500/20 disabled:opacity-40 cursor-pointer"
                     >
                       <UserMinus className="h-3.5 w-3.5" />
-                      Rescindir Contrato
+                      {carnFireLocked ? 'Vínculo ativo até o fim da apuração' : 'Rescindir Contrato'}
                     </button>
+                    {carnFireLocked && selectedCarnLeaveCheck.reason && (
+                      <p className="text-center text-[11px] text-amber-300/90">
+                        {selectedCarnLeaveCheck.reason}
+                      </p>
+                    )}
                   </>
                 ) : selectedQuote ? (
                   <>
@@ -846,6 +1006,17 @@ export function MarketView({
                           {selectedPro.lastResultLabel ? ` · ${selectedPro.lastResultLabel}` : ''}
                         </span>
                       </div>
+                      {typeof selectedQuote.schoolRelevanceScore === 'number' && (
+                        <div className="flex justify-between text-[11px]">
+                          <span className="text-[#98A0B3]">Relevância da sua escola</span>
+                          <span className="font-mono font-semibold text-sky-300">
+                            {selectedQuote.schoolRelevanceScore}/100
+                            {selectedQuote.schoolRelevanceLabel
+                              ? ` · ${selectedQuote.schoolRelevanceLabel}`
+                              : ''}
+                          </span>
+                        </div>
+                      )}
                       <div className="flex justify-between text-[11px]">
                         <span className="text-[#98A0B3]">Chance de aceite</span>
                         <span
@@ -886,6 +1057,13 @@ export function MarketView({
                         </div>
                       )}
                     </div>
+
+                    {carnHireLocked && carnHireLockReason && (
+                      <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                        <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+                        <span>{carnHireLockReason}</span>
+                      </div>
+                    )}
 
                     {/* Tipo de proposta: Padrão vs Agressiva (+18% para vencer leilão/relutância) */}
                     <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-[#0B0E14] p-1 text-[11px]">
@@ -928,16 +1106,18 @@ export function MarketView({
 
                     <button
                       type="button"
-                      disabled={isHireLocked || school.budget < selectedQuote.buyoutFee}
+                      disabled={isHireLocked || carnHireLocked || school.budget < selectedQuote.buyoutFee}
                       onClick={() =>
                         onHire(school.id, selectedPro.id, contractYears, offerBoostPct)
                       }
                       className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#D4AF37] px-4 py-2.5 text-xs font-semibold text-[#090B10] hover:bg-[#E4C252] disabled:opacity-40 cursor-pointer"
                     >
                       <UserPlus className="h-3.5 w-3.5" />
-                      {offerBoostPct > 0
-                        ? `Enviar Oferta Agressiva (${selectedQuote.acceptanceChance}%)`
-                        : `Enviar Proposta (${selectedQuote.acceptanceChance}% aceite)`}
+                      {carnHireLocked
+                        ? 'Contrato bloqueado até fim da apuração'
+                        : offerBoostPct > 0
+                          ? `Enviar Oferta Agressiva (${selectedQuote.acceptanceChance}%)`
+                          : `Enviar Proposta (${selectedQuote.acceptanceChance}% aceite)`}
                     </button>
                     {school.budget < selectedQuote.buyoutFee && (
                       <p className="text-center text-[11px] text-red-400">
@@ -951,6 +1131,8 @@ export function MarketView({
           )}
         </div>
       </div>
+      </div>
+      )}
     </div>
   );
 }

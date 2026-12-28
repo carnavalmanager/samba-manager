@@ -10,9 +10,11 @@ import {
   EconomyState,
   GameState,
   MarketNewsItem,
+  Professional,
   School,
   SchoolInfrastructure,
   SchoolParadeResult,
+  SchoolRelegationComebackPlan,
   SponsorDeal,
   SponsorObjective,
   SponsorProposal,
@@ -26,6 +28,7 @@ import {
   TOTAL_SPONSOR_BRANDS,
 } from '../data/sponsorCatalog';
 import { getEconomyState } from './economy';
+import { computeSchoolRelevance, getSchoolPayroll } from './market';
 import { formatCurrency } from './scoring';
 
 export { getSchoolCommercialMoral, searchSponsorBrands, TOTAL_SPONSOR_BRANDS };
@@ -264,7 +267,7 @@ export function buildSponsorObjectives(
 
   const total = Math.max(6, division.regulation.targetSchoolCount || 12);
   const isPromoted = school.lastSeasonMovement === 'promoted';
-  const isBottomTier = division.tier >= (division.city === 'RJ' ? 5 : 7);
+  const isBottomTier = division.tier >= (division.city === 'RJ' ? 5 : 8);
   const isTopTier = division.tier === 1;
   const h = Math.abs(
     seed * 31 +
@@ -1412,14 +1415,17 @@ export function rolloverFinanceForNextSeason(
       }
     }
 
-    // 3. Mercado de entressafra: marcas procuram escolas IA de destaque (somente propostas recebidas do mercado!)
+    // 3. Mercado de entressafra: marcas procuram escolas IA de destaque (escolas grandes fecham até 3 cotas!)
     const moral = getSchoolCommercialMoral({ ...s, sponsors: survivingSponsors }, div);
+    const isBigCommercialPower =
+      (div.tier === 1 && s.prestige >= 78) || s.historicalTitles >= 3 || s.prestige >= 84;
+    const maxAiSponsors = isBigCommercialPower ? 3 : 2;
     const marketApproachChance =
-      (div.tier === 1 ? 0.44 : div.tier === 2 ? 0.34 : 0.24) *
-      (0.7 + (moral / 100) * 0.55) *
+      (isBigCommercialPower ? 0.78 : div.tier === 1 ? 0.50 : div.tier === 2 ? 0.36 : 0.24) *
+      (0.75 + (moral / 100) * 0.5) *
       (s.lastRank === 1 ? 1.25 : 1) *
-      (economy?.regime === 'crise' ? 0.65 : economy?.regime === 'alta' ? 0.82 : 1.08);
-    if (!isPlayer && survivingSponsors.length < 2 && Math.random() < marketApproachChance) {
+      (economy?.regime === 'crise' ? 0.72 : economy?.regime === 'alta' ? 0.86 : 1.08);
+    if (!isPlayer && survivingSponsors.length < maxAiSponsors && Math.random() < marketApproachChance) {
       const exclude = new Set(survivingSponsors.map((sp) => sp.brandName));
       const incomingProp = createProposalForSchool(
         { ...s, sponsors: survivingSponsors },
@@ -1589,6 +1595,250 @@ export function rolloverFinanceForNextSeason(
       sponsors: survivingSponsors,
       loans: nextLoans,
       lastSubsidy: subsidy,
+    };
+  }
+
+  return { schools: nextSchools, news };
+}
+
+/**
+ * Dinâmica inteligente e competitiva de reforço financeiro da IA na virada de temporada:
+ * 1. ESCOLAS GRANDES: sempre se reforçam financeiramente (pacotes comerciais/patrocínios máster,
+ *    campanhas de sócio-torcedor, aportes de beneméritos/conselheiros e fundo de elite) para manter
+ *    caixa robusto e contratar/segurar os melhores e mais caros segmentos do Carnaval.
+ * 2. ESCOLAS REBAIXADAS ("Operação Retorno"): conforme sua relevância institucional, mobilizam
+ *    caixa de transição, conselheiros e patrocínios de retorno para se reforçar e tentar voltar
+ *    imediatamente ao grupo superior.
+ */
+export function runAiFinancialReinforcementAndComebackAI(
+  schools: Record<string, School>,
+  divisions: GameState['divisions'],
+  professionals: Record<string, Professional>,
+  councils: GameState['councils'] | undefined,
+  nextYear: number,
+  playerManagedId: string | null,
+  relegatedFromDivMap: Map<string, DivisionId>,
+  economy?: EconomyState
+): { schools: Record<string, School>; news: MarketNewsItem[] } {
+  const nextSchools: Record<string, School> = { ...schools };
+  const news: MarketNewsItem[] = [];
+  const priceIndex = Math.max(0.9, economy?.priceIndex ?? 1);
+  const sponsorMult = Math.max(0.7, economy?.sponsorMultiplier ?? 1);
+
+  for (const s of Object.values(schools)) {
+    const div = divisions[s.divisionId];
+    if (!div) continue;
+    const isPlayer = s.id === playerManagedId;
+    const council = councils?.[div.leagueId];
+    const inHolding = Boolean(
+      council?.eliteHolding?.members.some((m) => m.schoolId === s.id)
+    );
+
+    const currRel = computeSchoolRelevance(s, div, council).score;
+    const fromDivId = relegatedFromDivMap.get(s.id);
+    const fromDiv = fromDivId ? divisions[fromDivId] : undefined;
+    const originRel = fromDiv
+      ? computeSchoolRelevance(s, fromDiv, councils?.[fromDiv.leagueId]).score
+      : currRel;
+    const effectiveRel = fromDiv
+      ? Math.max(currRel, Math.round(originRel * 0.88 + s.prestige * 0.12))
+      : currRel;
+
+    if (isPlayer) {
+      // Para o jogador, limpa plano antigo de retorno caso não tenha sido rebaixado neste ano
+      if (!fromDiv && s.relegationComebackPlan) {
+        nextSchools[s.id] = { ...s, relegationComebackPlan: null };
+      }
+      continue;
+    }
+
+    let budget = s.budget;
+    let annualRevenue = s.annualRevenue;
+    const sponsors: SponsorDeal[] = [...(s.sponsors ?? [])];
+    const infra: SchoolInfrastructure = { ...getSchoolInfrastructure(s) };
+    let comebackPlan: SchoolRelegationComebackPlan | null = null;
+
+    // 1. OPERAÇÃO RETORNO PARA ESCOLAS REBAIXADAS (intensidade proporcional à relevância!)
+    if (fromDiv) {
+      const intensity: SchoolRelegationComebackPlan['intensity'] =
+        effectiveRel >= 70 || s.historicalTitles >= 2 || s.prestige >= 76
+          ? 'total'
+          : effectiveRel >= 54 || s.prestige >= 60
+            ? 'competitivo'
+            : 'estabilizacao';
+
+      const baseInjection =
+        intensity === 'total'
+          ? Math.max(div.baseBudget * 0.62, fromDiv.baseBudget * 0.24)
+          : intensity === 'competitivo'
+            ? div.baseBudget * 0.36
+            : div.baseBudget * 0.14;
+      const warChestInjected = roundThousand(baseInjection * priceIndex);
+
+      budget += warChestInjected;
+      annualRevenue += roundThousand(warChestInjected * (intensity === 'total' ? 0.48 : 0.32));
+
+      // Rebaixada relevante fecha patrocínio de retorno se tiver menos de 2 cotas ativas
+      if (intensity !== 'estabilizacao' && sponsors.length < 2) {
+        const exclude = new Set(sponsors.map((sp) => sp.brandName));
+        const prop = createProposalForSchool(
+          { ...s, sponsors },
+          div,
+          nextYear,
+          1,
+          nextYear * 73 + s.id.length * 19,
+          exclude,
+          sponsorMult * (intensity === 'total' ? 1.25 : 1.1)
+        );
+        const dealValue = prop
+          ? prop.annualValue
+          : roundThousand(div.baseBudget * (intensity === 'total' ? 0.22 : 0.14) * sponsorMult);
+        const comebackDeal: SponsorDeal = {
+          id: `spon_cb_${nextYear}_${s.id}`,
+          brandName: prop?.brandName ?? `Consórcio Retorno ${s.shortName}`,
+          sector: prop?.sector ?? 'Varejo & Serviços',
+          tier: prop?.tier ?? (intensity === 'total' ? 'elite' : 'regional'),
+          annualValue: dealValue,
+          startYear: nextYear,
+          endYear: nextYear + 1,
+          objectives: prop?.objectives,
+          terminationRiskOnFail: prop?.terminationRiskOnFail,
+        };
+        sponsors.push(comebackDeal);
+        budget += comebackDeal.annualValue;
+        annualRevenue += roundThousand(comebackDeal.annualValue * 0.6);
+      }
+
+      const planSummary =
+        intensity === 'total'
+          ? `Operação Retorno Total: caixa reforçado em ${formatCurrency(warChestInjected)} (relevância ${effectiveRel}/100) para contratar reforços de ponta e voltar imediatamente ao ${fromDiv.shortName}.`
+          : intensity === 'competitivo'
+            ? `Projeto de Reconstrução: aporte de ${formatCurrency(warChestInjected)} (relevância ${effectiveRel}/100) para reforçar o elenco e disputar o acesso ao ${fromDiv.shortName}.`
+            : `Mobilização comunitária de ${formatCurrency(warChestInjected)} para buscar reação no ${div.shortName}.`;
+
+      comebackPlan = {
+        year: nextYear,
+        fromDivisionName: fromDiv.shortName,
+        toDivisionName: div.shortName,
+        relevanceScore: effectiveRel,
+        intensity,
+        warChestInjected,
+        summary: planSummary,
+      };
+
+      if (intensity !== 'estabilizacao' && news.length < 18) {
+        news.push({
+          id: `news_comeback_fin_${nextYear}_${s.id}`,
+          year: nextYear,
+          city: s.city,
+          type: 'regulation',
+          headline:
+            intensity === 'total'
+              ? `Operação Retorno: ${s.shortName} mobiliza ${formatCurrency(warChestInjected)} para voltar ao ${fromDiv.shortName}`
+              : `${s.shortName} reforça caixa em ${formatCurrency(warChestInjected)} para tentar voltar ao ${fromDiv.shortName}`,
+          detail: planSummary,
+        });
+      }
+    }
+
+    // 2. REFORÇO FINANCEIRO CONTÍNUO DAS ESCOLAS GRANDES (para sempre bancar os melhores segmentos!)
+    const isBigSchool =
+      effectiveRel >= 74 || inHolding || (div.tier === 1 && s.prestige >= 78);
+
+    if (isBigSchool) {
+      const currentPayroll = getSchoolPayroll(s.id, professionals);
+      const targetEliteWarChest = roundThousand(
+        Math.max(div.baseBudget * 0.95, currentPayroll * 1.65 + div.baseBudget * 0.42) * priceIndex
+      );
+      let bigReinforcedTotal = 0;
+      const reinforcementSources: string[] = [];
+
+      // 2a. Fecha pacotes comerciais/patrocínios máster até manter 2–3 patrocinadores fortes
+      const desiredSponsors = effectiveRel >= 82 || inHolding ? 3 : 2;
+      while (sponsors.length < desiredSponsors) {
+        const exclude = new Set(sponsors.map((sp) => sp.brandName));
+        const prop = createProposalForSchool(
+          { ...s, sponsors },
+          div,
+          nextYear,
+          1,
+          nextYear * 97 + s.id.length * 31 + sponsors.length * 17,
+          exclude,
+          sponsorMult * (effectiveRel >= 84 ? 1.24 : 1.12)
+        );
+        const dealValue = prop
+          ? Math.max(prop.annualValue, roundThousand(div.baseBudget * 0.14 * sponsorMult))
+          : roundThousand(div.baseBudget * (effectiveRel >= 84 ? 0.20 : 0.15) * sponsorMult);
+        const deal: SponsorDeal = {
+          id: `spon_big_${nextYear}_${s.id}_${sponsors.length}`,
+          brandName: prop?.brandName ?? `Parceiro Master ${s.shortName} ${nextYear}`,
+          sector: prop?.sector ?? 'Corporativo & Mídia',
+          tier: prop?.tier ?? (effectiveRel >= 80 ? 'elite' : 'regional'),
+          annualValue: dealValue,
+          startYear: nextYear,
+          endYear: nextYear + (prop?.termYears ?? 2) - 1,
+          objectives: prop?.objectives,
+          terminationRiskOnFail: prop?.terminationRiskOnFail,
+        };
+        sponsors.push(deal);
+        budget += deal.annualValue;
+        annualRevenue += roundThousand(deal.annualValue * 0.65);
+        bigReinforcedTotal += deal.annualValue;
+        reinforcementSources.push(`patrocínio ${deal.brandName}`);
+      }
+
+      // 2b. Campanha de Sócio-Torcedor e valorização comercial recorrente
+      if (infra.socioTorcedorLevel < 4) {
+        infra.socioTorcedorLevel = Math.min(4, infra.socioTorcedorLevel + 1);
+      }
+      const socioCap = Math.round((div.tier === 1 ? 26000 : 12000) * (infra.socioTorcedorLevel / 3));
+      const socioGrowth = Math.round(Math.max(450, infra.socioMembers * 0.14));
+      infra.socioMembers = Math.min(socioCap, Math.max(1200, infra.socioMembers + socioGrowth));
+      if (infra.barracaoLevel < 3) {
+        infra.barracaoLevel = 3;
+      }
+
+      // 2c. Aporte estratégico de Conselheiros Beneméritos / Fundo de Elite / Patrono se o caixa ainda estiver abaixo do ideal
+      if (budget < targetEliteWarChest) {
+        const gap = targetEliteWarChest - budget;
+        const maxCapitalInjection = roundThousand(
+          div.baseBudget * (effectiveRel >= 86 || inHolding ? 0.58 : 0.42) * priceIndex
+        );
+        const injection = roundThousand(Math.min(maxCapitalInjection, gap * 0.78));
+        if (injection >= 80_000) {
+          budget += injection;
+          annualRevenue += roundThousand(injection * 0.35);
+          bigReinforcedTotal += injection;
+          reinforcementSources.push(
+            s.patronId
+              ? 'aporte do patrono e conselheiros'
+              : inHolding
+                ? 'fundo comercial da elite e beneméritos'
+                : 'aporte de conselheiros beneméritos'
+          );
+        }
+      }
+
+      if (bigReinforcedTotal >= div.baseBudget * 0.16 && div.tier <= 2 && news.length < 22) {
+        news.push({
+          id: `news_big_fin_${nextYear}_${s.id}`,
+          year: nextYear,
+          city: s.city,
+          type: 'regulation',
+          headline: `Reforço financeiro na ${s.shortName}: caixa recebe +${formatCurrency(bigReinforcedTotal)} para buscar estrelas`,
+          detail: `Escola grande (relevância ${effectiveRel}/100) mobilizou ${reinforcementSources.slice(0, 2).join(' e ')} para sustentar folha de elite e contratar os melhores segmentos em ${nextYear}.`,
+        });
+      }
+    }
+
+    nextSchools[s.id] = {
+      ...s,
+      budget: Math.round(budget),
+      annualRevenue: Math.round(annualRevenue),
+      sponsors,
+      infrastructure: infra,
+      financialCrisis: fromDiv || isBigSchool ? null : s.financialCrisis,
+      relegationComebackPlan: comebackPlan,
     };
   }
 

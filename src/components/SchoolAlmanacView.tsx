@@ -9,15 +9,22 @@ import {
   ArrowUpDown,
   Award,
   BookOpen,
+  ChevronDown,
+  ChevronUp,
   Crown,
+  GraduationCap,
   History,
+  MapPin,
   Palette,
   Search,
   Sparkles,
   Trophy,
+  Users,
 } from 'lucide-react';
 import { GameState, School } from '../types/carnaval';
 import { type AlmanacParadeRow, buildSchoolAlmanac } from '../data/schoolAlmanac';
+import { buildSchoolEncyclopedia } from '../data/schoolEncyclopedia';
+import { MSPB_METHODOLOGY_META, MSPB_RANK_LABELS } from '../engine/mspbAcademy';
 import { formatTenths } from '../engine/scoring';
 import { SchoolCrest } from './SchoolCrest';
 
@@ -27,17 +34,29 @@ interface SchoolAlmanacViewProps {
   onBack: () => void;
 }
 
-type AlmanacTab = 'overview' | 'retrospect' | 'presidents' | 'carnavalescos';
+type AlmanacTab = 'encyclopedia' | 'segments' | 'overview' | 'retrospect' | 'presidents' | 'carnavalescos';
 type RetrospectFilter = 'all' | 'titles' | 'podium' | 'moves' | 'simulated';
 
 export function SchoolAlmanacView({ state, school, onBack }: SchoolAlmanacViewProps) {
-  const [tab, setTab] = useState<AlmanacTab>('overview');
+  const [tab, setTab] = useState<AlmanacTab>('encyclopedia');
   const [retroFilter, setRetroFilter] = useState<RetrospectFilter>('all');
   const [decadeFilter, setDecadeFilter] = useState<string>('all');
   const [retroQuery, setRetroQuery] = useState('');
   const [sortAsc, setSortAsc] = useState(false);
+  const [expandedChronicles, setExpandedChronicles] = useState<Record<string, boolean>>({});
+
+  const toggleChronicle = (id: string, defaultOpen: boolean) => {
+    setExpandedChronicles((prev) => ({
+      ...prev,
+      [id]: !(prev[id] ?? defaultOpen),
+    }));
+  };
 
   const almanac = useMemo(() => buildSchoolAlmanac(school, state), [school, state]);
+  const encyclopedia = useMemo(
+    () => buildSchoolEncyclopedia(school, state, almanac),
+    [school, state, almanac]
+  );
   const div = state.divisions[school.divisionId];
   const league = state.leagues[div.leagueId];
 
@@ -147,7 +166,7 @@ export function SchoolAlmanacView({ state, school, onBack }: SchoolAlmanacViewPr
               <SchoolCrest school={school} size={72} />
               <div className="min-w-0">
                 <div className="text-xs text-[#D4AF37]">
-                  Almanaque Histórico · {league.acronym} · {div.shortName} ·{' '}
+                  Enciclopédia &amp; Almanaque Histórico · {league.acronym} · {div.shortName} ·{' '}
                   {school.city === 'RJ' ? 'Rio de Janeiro' : 'São Paulo'}
                 </div>
                 <h1 className="font-display mt-1 text-2xl font-semibold leading-tight text-[#F7F5F0] sm:text-3xl">
@@ -207,10 +226,12 @@ export function SchoolAlmanacView({ state, school, onBack }: SchoolAlmanacViewPr
         </div>
       </div>
 
-      {/* Sub-abas do Almanaque */}
-      <div className="flex items-center gap-1 overflow-x-auto border-b border-[#252B3B]">
+      {/* Sub-abas da Enciclopédia & Almanaque */}
+      <div className="flex items-center gap-1 overflow-x-auto border-b border-[#252B3B] no-scrollbar touch-scroll-x">
         {[
-          { id: 'overview' as const, label: 'Visão Geral e Títulos', icon: Trophy },
+          { id: 'encyclopedia' as const, label: 'Enciclopédia & História', icon: BookOpen },
+          { id: 'segments' as const, label: 'Segmentos & Academia MS/PB', icon: Users },
+          { id: 'overview' as const, label: 'Títulos e Marcos', icon: Trophy },
           {
             id: 'retrospect' as const,
             label: `Retrospecto (${school.foundedYear}–${state.year})`,
@@ -223,7 +244,7 @@ export function SchoolAlmanacView({ state, school, onBack }: SchoolAlmanacViewPr
           },
           {
             id: 'carnavalescos' as const,
-            label: `Carnavalescos e Baluartes (${almanac.carnavalescos.length})`,
+            label: `Carnavalescos (${almanac.carnavalescos.length})`,
             icon: Palette,
           },
         ].map((item) => {
@@ -246,6 +267,367 @@ export function SchoolAlmanacView({ state, school, onBack }: SchoolAlmanacViewPr
           );
         })}
       </div>
+
+      {/* ABA ENCICLOPÉDIA & HISTÓRIA POR ESCRITO */}
+      {tab === 'encyclopedia' && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+          <div className="space-y-6 lg:col-span-2">
+            {/* Capítulos Profundos da Enciclopédia (Origem, Quadra, Momento Atual) */}
+            <section className="rounded-xl border border-[#252B3B] bg-[#11141C] p-5 sm:p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-3">
+                <h2 className="flex items-center gap-2 text-base font-semibold text-[#F7F5F0]">
+                  <BookOpen className="h-4 w-4 text-[#D4AF37]" />
+                  Enciclopédia Histórica — Origem, Quadra &amp; Trajetória
+                </h2>
+                <span className="font-mono text-xs text-[#98A0B3]">
+                  Fundada em {school.foundedYear} · {school.neighborhood}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="rounded-lg bg-[#0B0E14] p-3.5">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#D4AF37]">
+                    <Crown className="h-3.5 w-3.5" />
+                    Fundadores &amp; Origem
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[#E6E3DC]">
+                    {encyclopedia.foundersDetail}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-[#0B0E14] p-3.5">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#D4AF37]">
+                    <MapPin className="h-3.5 w-3.5" />
+                    Contexto da Fundação
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[#C6CBD6]">
+                    {encyclopedia.foundationContext}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                {encyclopedia.chapters.map((chapter) => (
+                  <div
+                    key={chapter.id}
+                    className="rounded-xl border border-white/[0.06] bg-[#0B0E14] p-4 space-y-2.5"
+                  >
+                    <div>
+                      <h3 className="text-sm font-semibold text-[#F2D675]">{chapter.title}</h3>
+                      <p className="text-[11px] text-[#7B849B]">{chapter.subtitle}</p>
+                    </div>
+                    <div className="space-y-2.5 text-xs sm:text-[13px] leading-relaxed text-[#D8DDE8]">
+                      {chapter.paragraphs.map((para, idx) => (
+                        <p key={`${chapter.id}_p_${idx}`}>{para}</p>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 border-t border-white/[0.06] pt-4 sm:grid-cols-2">
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-[#98A0B3]">
+                    Identidade Cultural &amp; Comunidade
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-[#C6CBD6]">
+                    {encyclopedia.culturalIdentity}
+                  </p>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-[#98A0B3]">
+                    Bateria &amp; Pavilhão
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-[#C6CBD6]">
+                    {encyclopedia.bateriaAndPavilhao}
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            {/* Histórias Profundas dos Desfiles (Da Preparação à Avenida e Apuração) */}
+            <section className="rounded-xl border border-[#252B3B] bg-[#11141C] p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="flex items-center gap-2 text-base font-semibold text-[#F7F5F0]">
+                    <Sparkles className="h-4 w-4 text-[#D4AF37]" />
+                    Crônicas Completas dos Desfiles (Da Preparação à Avenida)
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#98A0B3]">
+                    Relato detalhado de cada carnaval: enredo, samba, barracão, ensaios, segmentos, passagem na pista e apuração.
+                  </p>
+                </div>
+                <span className="text-xs text-[#98A0B3]">
+                  {encyclopedia.paradeChronicles.length} crônica
+                  {encyclopedia.paradeChronicles.length === 1 ? '' : 's'}
+                </span>
+              </div>
+
+              {encyclopedia.paradeChronicles.length === 0 ? (
+                <div className="rounded-lg bg-[#0B0E14] p-4 text-xs text-[#98A0B3]">
+                  As crônicas escritas dos desfiles da {school.shortName} serão gravadas automaticamente ao final de cada apuração a partir de {state.year}.
+                </div>
+              ) : (
+                <div className="space-y-3.5">
+                  {encyclopedia.paradeChronicles.map((ch, idx) => {
+                    const defaultOpen = idx < 2;
+                    const isOpen = expandedChronicles[ch.id] ?? defaultOpen;
+                    return (
+                      <article
+                        key={ch.id}
+                        className="rounded-xl border border-white/[0.07] bg-[#0B0E14] overflow-hidden"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => toggleChronicle(ch.id, defaultOpen)}
+                          className="w-full p-4 text-left hover:bg-white/[0.02] transition-colors cursor-pointer"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-x-2 text-xs">
+                              <span className="font-mono font-bold text-[#F2D675]">{ch.year}</span>
+                              <span className="text-[#475066]" aria-hidden="true">·</span>
+                              <span className="font-medium text-[#C6CBD6]">{ch.divisionLabel}</span>
+                              {ch.carnavalesco && (
+                                <>
+                                  <span className="text-[#475066]" aria-hidden="true">·</span>
+                                  <span className="text-[#98A0B3]">Carnavalesco: {ch.carnavalesco}</span>
+                                </>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                                  ch.statusTag === 'champion'
+                                    ? 'bg-[#D4AF37]/15 text-[#F2D675]'
+                                    : ch.statusTag === 'promoted'
+                                      ? 'bg-emerald-500/15 text-emerald-400'
+                                      : ch.statusTag === 'relegated'
+                                        ? 'bg-rose-500/15 text-rose-400'
+                                        : ch.statusTag === 'in_progress'
+                                          ? 'bg-amber-500/15 text-amber-300'
+                                          : ch.source === 'simulated'
+                                            ? 'bg-sky-500/15 text-sky-300'
+                                            : 'bg-white/[0.06] text-[#C6CBD6]'
+                                }`}
+                              >
+                                {ch.statusTag === 'champion'
+                                  ? 'Campeã'
+                                  : ch.statusTag === 'promoted'
+                                    ? 'Acesso'
+                                    : ch.statusTag === 'relegated'
+                                      ? 'Rebaixada'
+                                      : ch.statusTag === 'in_progress'
+                                        ? 'Em Preparação'
+                                        : ch.source === 'historical'
+                                          ? 'Arquivo Histórico'
+                                          : ch.scoreLabel ?? 'Desfile'}
+                              </span>
+                              {isOpen ? (
+                                <ChevronUp className="h-4 w-4 text-[#7B849B]" />
+                              ) : (
+                                <ChevronDown className="h-4 w-4 text-[#7B849B]" />
+                              )}
+                            </div>
+                          </div>
+                          <h3 className="mt-1.5 text-sm font-semibold text-[#F7F5F0]">{ch.headline}</h3>
+                          <p className="mt-1 text-xs leading-relaxed text-[#C6CBD6]">{ch.narrative}</p>
+                        </button>
+
+                        {isOpen && (
+                          <div className="border-t border-white/[0.06] bg-[#0D1018] p-4 space-y-3.5">
+                            {ch.technicalHighlights.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {ch.technicalHighlights.map((tag, tIdx) => (
+                                  <span
+                                    key={`${ch.id}_tag_${tIdx}`}
+                                    className="rounded-md border border-[#252B3B] bg-[#131824] px-2 py-0.5 text-[11px] text-[#D8DDE8]"
+                                  >
+                                    {tag}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+
+                            <div className="space-y-3 text-xs leading-relaxed">
+                              <div className="rounded-lg border-l-2 border-[#D4AF37]/70 bg-[#111521] p-3">
+                                <div className="text-[11px] font-semibold uppercase tracking-wide text-[#F2D675]">
+                                  1. Pré-Carnaval, Enredo, Samba &amp; Barracão
+                                </div>
+                                <p className="mt-1 text-[#D8DDE8]">{ch.preparationStory}</p>
+                              </div>
+
+                              <div className="rounded-lg border-l-2 border-sky-400/70 bg-[#111521] p-3">
+                                <div className="text-[11px] font-semibold uppercase tracking-wide text-sky-300">
+                                  {ch.statusTag === 'in_progress'
+                                    ? '2. Andamento do Barracão & Ensaios na Quadra'
+                                    : '2. A Noite na Avenida & Execução do Desfile'}
+                                </div>
+                                <p className="mt-1 text-[#D8DDE8]">{ch.paradeNightStory}</p>
+                              </div>
+
+                              <div className="rounded-lg border-l-2 border-emerald-400/70 bg-[#111521] p-3">
+                                <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-300">
+                                  {ch.statusTag === 'in_progress'
+                                    ? '3. Elenco de Segmentos & Expectativa para a Pista'
+                                    : '3. Veredito da Apuração, Quesitos & Legado'}
+                                </div>
+                                <p className="mt-1 text-[#D8DDE8]">{ch.apuracaoAndLegacyStory}</p>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* Coluna Lateral da Enciclopédia */}
+          <div className="space-y-5">
+            <section className="rounded-xl border border-[#252B3B] bg-[#11141C] p-5 space-y-3">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-[#F7F5F0]">
+                <Award className="h-4 w-4 text-[#D4AF37]" />
+                Baluartes &amp; Ícones da Escola
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                {encyclopedia.historicalIcons.map((icon) => (
+                  <span
+                    key={icon}
+                    className="rounded-md border border-[#262D3F] bg-[#0B0E14] px-2.5 py-1 text-xs text-[#E6E3DC]"
+                  >
+                    {icon}
+                  </span>
+                ))}
+              </div>
+            </section>
+
+            <section className="rounded-xl border border-[#252B3B] bg-[#11141C] p-5 space-y-3">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-[#F7F5F0]">
+                <GraduationCap className="h-4 w-4 text-[#D4AF37]" />
+                Academia Comunitária MS/PB
+              </h3>
+              <p className="text-xs leading-relaxed text-[#C6CBD6]">
+                {encyclopedia.academyNarrative}
+              </p>
+              {encyclopedia.academy && (
+                <div className="flex items-center justify-between border-t border-white/[0.06] pt-2.5 text-xs">
+                  <span className="text-[#98A0B3]">Nível da Academia</span>
+                  <span className="font-mono font-semibold text-[#F2D675]">
+                    Nv. {encyclopedia.academy.level}/5 · Rep. {encyclopedia.academy.reputation}
+                  </span>
+                </div>
+              )}
+            </section>
+
+            <section className="rounded-xl border border-[#252B3B] bg-[#11141C] p-5 space-y-2.5">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-[#F7F5F0]">
+                <Users className="h-4 w-4 text-[#D4AF37]" />
+                Resumo dos Segmentos ({state.year})
+              </h3>
+              <p className="text-xs leading-relaxed text-[#98A0B3]">
+                {encyclopedia.segmentsNarrative}
+              </p>
+              <button
+                type="button"
+                onClick={() => setTab('segments')}
+                className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-[#F2D675] hover:underline cursor-pointer"
+              >
+                Ver todos os segmentos e casais da base →
+              </button>
+            </section>
+          </div>
+        </div>
+      )}
+
+      {/* ABA SEGMENTOS ATUAIS & ACADEMIA COMUNITÁRIA MS/PB */}
+      {tab === 'segments' && (
+        <div className="space-y-6">
+          <section className="rounded-xl border border-[#252B3B] bg-[#11141C] p-5 sm:p-6 space-y-4">
+            <div>
+              <h2 className="flex items-center gap-2 text-base font-semibold text-[#F7F5F0]">
+                <Users className="h-4 w-4 text-[#D4AF37]" />
+                Segmentos Oficiais da Agremiação ({state.year})
+              </h2>
+              <p className="mt-1 text-xs text-[#98A0B3]">{encyclopedia.segmentsNarrative}</p>
+            </div>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+              {encyclopedia.currentSegments.map((seg) => (
+                <div
+                  key={seg.role}
+                  className="rounded-lg border border-white/[0.06] bg-[#0B0E14] p-4 space-y-1.5"
+                >
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-[#D4AF37]">
+                    {seg.roleLabel}
+                  </div>
+                  <div className="text-sm font-semibold text-[#F7F5F0]">
+                    {seg.professional ? seg.professional.name : 'Cargo em aberto'}
+                  </div>
+                  <p className="text-xs text-[#98A0B3]">{seg.summaryNote}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {encyclopedia.academy && (
+            <section className="rounded-xl border border-[#252B3B] bg-[#11141C] p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="flex items-center gap-2 text-base font-semibold text-[#F7F5F0]">
+                    <GraduationCap className="h-4 w-4 text-[#D4AF37]" />
+                    {encyclopedia.academy.academyName}
+                  </h2>
+                  <p className="mt-1 text-xs text-[#98A0B3]">
+                    Coordenação: <span className="text-[#E6E3DC]">{encyclopedia.academy.coordinatorName}</span> ·
+                    Metodologia:{' '}
+                    <span className="text-[#F2D675]">
+                      {MSPB_METHODOLOGY_META[encyclopedia.academy.methodology].label}
+                    </span>
+                  </p>
+                </div>
+                <div className="flex items-center gap-4 font-mono text-xs tabular-nums">
+                  <div>
+                    <span className="text-[#7B849B]">Nível </span>
+                    <span className="font-semibold text-[#F2D675]">{encyclopedia.academy.level}/5</span>
+                  </div>
+                  <div>
+                    <span className="text-[#7B849B]">Prestígio </span>
+                    <span className="font-semibold text-emerald-400">{encyclopedia.academy.reputation}</span>
+                  </div>
+                  <div>
+                    <span className="text-[#7B849B]">Revelados </span>
+                    <span className="font-semibold text-[#F1EFEA]">{encyclopedia.academy.talentsRevealedCount}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                {encyclopedia.academy.apprentices.map((app) => (
+                  <div
+                    key={app.id}
+                    className="rounded-lg border border-white/[0.06] bg-[#0B0E14] p-4 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-[#D4AF37]">
+                        {MSPB_RANK_LABELS[app.rank]}
+                      </span>
+                      <span className="font-mono text-xs font-bold text-[#F7F5F0]">
+                        OVR {app.overall} <span className="text-[#7B849B]">/ Pot {app.potential}</span>
+                      </span>
+                    </div>
+                    <div className="text-sm font-semibold text-[#F7F5F0]">{app.displayName}</div>
+                    <div className="text-[11px] text-[#98A0B3]">
+                      {app.age} anos · Traço: <span className="text-[#E6E3DC]">{app.trait}</span> · Prontidão{' '}
+                      <span className="font-mono text-emerald-400">{app.readiness}%</span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-[#7B849B]">{app.originNote}</p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+      )}
 
       {/* ABA 1: VISÃO GERAL E TÍTULOS */}
       {tab === 'overview' && (

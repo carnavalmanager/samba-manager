@@ -13,6 +13,7 @@ import {
   SchoolJudgingWeightSummary,
 } from '../types/carnaval';
 import { computeQuadraProfile } from './aiBinaryEngine';
+import { computeSchoolBoardEffects } from './schoolBoard';
 
 export const JUDGE_ARCHETYPE_LABELS: Record<JudgeArchetype, string> = {
   tecnico_rigoroso: 'Cabine Técnica Rigorosa',
@@ -57,6 +58,62 @@ export function computeSchoolFlagWeight(school: School, year: number): number {
   const prestigeWeight = school.prestige * 0.42;
   const communityWeight = school.community * 0.14;
   return clamp(Math.round(titleWeight + ageWeight + prestigeWeight + communityWeight), 18, 100);
+}
+
+/**
+ * Calcula a RELEVÂNCIA GERAL DA ESCOLA (18..100) sob o olhar das cabines de julgamento:
+ * escolas grandes, tradicionais e multicampeãs entram na avenida sempre mais bem vistas pelos jurados.
+ */
+export function computeSchoolJudgingRelevance(
+  school: School,
+  division: Division,
+  year: number,
+  options?: {
+    isHoldingMember?: boolean;
+    sizeTier?: SchoolJudgingWeightSummary['sizeTier'];
+  }
+): { relevanceScore: number; relevanceGoodwillBonus: number } {
+  const tierWeight =
+    division.tier === 1
+      ? 18
+      : division.tier === 2
+        ? 11
+        : division.tier === 3
+          ? 6
+          : division.tier === 4
+            ? 3
+            : 1;
+  const titlesWeight = Math.min(20, school.historicalTitles * 2.4 + school.accessTitles * 0.7);
+  const ageWeight = Math.min(7, Math.max(0, (year - school.foundedYear) / 13));
+  const sizeLift =
+    options?.sizeTier === 'Gigante' ? 4 : options?.sizeTier === 'Grande' ? 2.5 : 0;
+
+  const raw =
+    school.prestige * 0.36 +
+    titlesWeight +
+    tierWeight +
+    school.community * 0.14 +
+    ageWeight +
+    getFallbackInfluence(school) * 0.08 +
+    (options?.isHoldingMember ? 7 : 0) +
+    (school.patronId ? 3 : 0) +
+    sizeLift;
+
+  const relevanceScore = clamp(Math.round(raw), 18, 100);
+
+  let relevanceGoodwillBonus = 0;
+  if (relevanceScore >= 84) {
+    relevanceGoodwillBonus = 1.55 + ((relevanceScore - 84) / 16) * 0.85; // 1.55..2.40
+  } else if (relevanceScore >= 74) {
+    relevanceGoodwillBonus = 0.85 + ((relevanceScore - 74) / 10) * 0.70; // 0.85..1.55
+  } else if (relevanceScore >= 64) {
+    relevanceGoodwillBonus = 0.25 + ((relevanceScore - 64) / 10) * 0.60; // 0.25..0.85
+  }
+
+  return {
+    relevanceScore,
+    relevanceGoodwillBonus: Number(relevanceGoodwillBonus.toFixed(2)),
+  };
 }
 
 /**
@@ -244,6 +301,8 @@ export function computeDivisionJudgingWeights(
     promotedScrutinyPenalty: number;
     promotedScrutinyTier: 'pesada' | 'media' | 'leve';
     isPromotedUnderScrutiny: boolean;
+    relevanceScore: number;
+    relevanceGoodwillBonus: number;
   }
 
   const rawList: RawSchoolWeight[] = divSchools.map((school) => {
@@ -271,8 +330,15 @@ export function computeDivisionJudgingWeights(
         : ob?.status === 'defaulted' || (school.financialCrisis && !school.financialCrisis.settled)
           ? -14
           : 0;
+    const boardPoliticalDelta = computeSchoolBoardEffects(school).politicalInfluenceBonus;
     const considerationComp = clamp(
-      Math.round(baseInfluence * 0.64 + presRel * 0.28 + (nominatedLeaguePres ? 11 : 0) + complianceAdj),
+      Math.round(
+        baseInfluence * 0.64 +
+          presRel * 0.28 +
+          (nominatedLeaguePres ? 11 : 0) +
+          complianceAdj +
+          boardPoliticalDelta
+      ),
       10,
       100
     );
@@ -337,27 +403,38 @@ export function computeDivisionJudgingWeights(
       holdingComp = clamp(statusBase + cohesionLift + presLift, 70, 100);
     }
 
-    // 8. Memória positiva dos jurados nos últimos 4 Carnavais + Rigor sobre recém-promovida pelo peso da bandeira
+    // 8. Memória positiva dos jurados nos últimos 4 Carnavais + Rigor sobre recém-promovida + Relevância de escola grande
     const goodMemory = computeJudgeGoodImpressionMemory(school, year, context?.history);
     const promotedScrutiny = evaluatePromotedSchoolFlagScrutiny(
       school,
       year,
       holdingStatus !== 'none'
     );
+    const { relevanceScore, relevanceGoodwillBonus } = computeSchoolJudgingRelevance(
+      school,
+      division,
+      year,
+      {
+        isHoldingMember: holdingStatus !== 'none',
+        sizeTier: quadra.sizeTier,
+      }
+    );
 
     const memoryIndexLift = Math.round(goodMemory.goodImpressionBonus * 5.2);
     const promotedIndexPenalty = Math.round(promotedScrutiny.strengthPenalty * 4.8);
+    const relevanceIndexLift = Math.round(relevanceGoodwillBonus * 4.2);
 
     // Ponderação composta do peso institucional da escola (0..100)
     const weightedRaw =
       prestigeComp * 0.21 +
-      considerationComp * 0.16 +
-      communityComp * 0.15 +
-      sizeComp * 0.13 +
-      holdingComp * 0.19 +
+      considerationComp * 0.15 +
+      communityComp * 0.14 +
+      sizeComp * 0.14 +
+      holdingComp * 0.18 +
       socioComp * 0.08 +
       (patronStatus === 'investigated' ? -8 : patronComp * 0.08) +
       memoryIndexLift +
+      relevanceIndexLift +
       promotedIndexPenalty;
 
     const overallIndex = clamp(Math.round(weightedRaw), 10, 99);
@@ -390,6 +467,8 @@ export function computeDivisionJudgingWeights(
       promotedScrutinyPenalty: promotedScrutiny.strengthPenalty,
       promotedScrutinyTier: promotedScrutiny.tierLabel,
       isPromotedUnderScrutiny: promotedScrutiny.isPromotedUnderScrutiny,
+      relevanceScore,
+      relevanceGoodwillBonus,
     };
   });
 
@@ -408,18 +487,19 @@ export function computeDivisionJudgingWeights(
     const absTerm = clamp((item.overallIndex - 52) / 36, -0.7, 0.9);
     const netStrengthBonus = Number(
       clamp(
-        relTerm * 0.76 +
-          absTerm * 0.52 +
+        relTerm * 0.72 +
+          absTerm * 0.48 +
           item.goodImpressionBonus * 0.45 +
+          item.relevanceGoodwillBonus * 0.58 +
           item.promotedScrutinyPenalty * 0.55,
         -3.2,
-        4.0
+        4.6
       ).toFixed(2)
     );
 
     let impactTier: SchoolJudgingWeightSummary['impactTier'];
-    if (netStrengthBonus >= 1.45 || item.overallIndex >= 78) impactTier = 'dominante';
-    else if (netStrengthBonus >= 0.45 || item.overallIndex >= 64) impactTier = 'forte';
+    if (netStrengthBonus >= 1.45 || item.overallIndex >= 78 || item.relevanceScore >= 84) impactTier = 'dominante';
+    else if (netStrengthBonus >= 0.45 || item.overallIndex >= 64 || item.relevanceScore >= 74) impactTier = 'forte';
     else if (netStrengthBonus <= -0.65 || item.overallIndex <= 42) impactTier = 'desafiador';
     else impactTier = 'equilibrado';
 
@@ -432,9 +512,15 @@ export function computeDivisionJudgingWeights(
       highlights.push('Holding Secreta · Incaível (Observação)');
     }
 
+    if (item.relevanceScore >= 76) {
+      highlights.push(
+        `Alta relevância (${item.relevanceScore}/100) · Sempre bem vista nas cabines`
+      );
+    }
+
     if (item.goodImpressionYearsCount > 0 && item.goodImpressionBonus >= 0.25) {
       highlights.push(
-        `Bem vista pelos jurados (${item.goodImpressionYearsCount} Carnaval(is) de destaque nos últimos 4 anos)`
+        `Boa impressão recente (${item.goodImpressionYearsCount} Carnaval(is) de destaque nos últimos 4 anos)`
       );
     }
 
@@ -508,6 +594,8 @@ export function computeDivisionJudgingWeights(
       goodImpressionYearsCount: item.goodImpressionYearsCount,
       flagWeightScore: item.flagWeightScore,
       promotedScrutinyPenalty: item.promotedScrutinyPenalty,
+      relevanceScore: item.relevanceScore,
+      relevanceGoodwillBonus: item.relevanceGoodwillBonus,
       highlights: highlights.slice(0, 4),
       summary,
     };
@@ -640,41 +728,36 @@ export function evaluateJudgeCabinAdjustment(params: {
   if (archetype === 'tecnico_rigoroso') {
     strengthDelta =
       nCommunity * (isCrowdQ ? 0.9 : 0.35) +
-      nPrestige * 0.25 +
-      nSize * (isVisualQ ? 0.3 : 0.05) +
+      nPrestige * 0.42 +
+      nSize * (isVisualQ ? 0.42 : 0.22) +
       (profile.patronStatus === 'investigated' ? -0.45 : 0);
 
     // "Encantamento da Zebra": escola pequena/emergente muito bem preparada arranca admiração técnica!
     if (isSmall && isBrilliantParade && !hasQuesitoIncident) {
-      strengthDelta += 1.65;
-      benefitOfDoubtProb = 0.22;
-    } else if (isGiant && isUnderprepared && profile.holdingStatus === 'none') {
-      strengthDelta -= 1.25;
-      strictnessPenaltyProb = 0.22;
-      justificationPrefix = 'Cobrança técnica elevada pelo porte da escola';
+      strengthDelta += 1.45;
+      benefitOfDoubtProb = 0.20;
+    } else if (isGiant && !hasQuesitoIncident) {
+      // Escolas grandes são bem vistas mesmo nas cabines técnicas (caneta mais comedida)
+      benefitOfDoubtProb = clamp(0.08 + Math.max(0, nPrestige) * 0.10, 0.05, 0.20);
     }
   } else if (archetype === 'tradicionalista') {
     strengthDelta =
-      nPrestige * (isFlagQ ? 1.55 : 1.25) +
-      nSize * (isVisualQ ? 1.15 : 0.85) +
+      nPrestige * (isFlagQ ? 1.65 : 1.38) +
+      nSize * (isVisualQ ? 1.25 : 0.95) +
       nCommunity * (isCrowdQ ? 1.05 : 0.55) +
       nSocio * 0.45 +
-      nConsider * 0.45 +
+      nConsider * 0.50 +
       nHolding * 0.55;
 
-    if (isGiant && !hasQuesitoIncident && !isUnderprepared) {
+    if (isGiant && !hasQuesitoIncident) {
       benefitOfDoubtProb = clamp(
-        0.12 + nPrestige * 0.16 + (profile.relativeDelta > 8 ? 0.07 : 0),
-        0,
-        0.34
+        0.16 + Math.max(0, nPrestige) * 0.16 + (profile.relativeDelta > 6 ? 0.08 : 0) - (isUnderprepared ? 0.06 : 0),
+        0.08,
+        0.38
       );
-    } else if (isGiant && isUnderprepared && profile.holdingStatus === 'none') {
-      strengthDelta -= 1.05;
-      strictnessPenaltyProb = 0.2;
-      justificationPrefix = 'Exigência tradicional incompatível com acabamento apresentado';
     } else if (isSmall) {
       if (isBrilliantParade && !hasQuesitoIncident) {
-        strengthDelta += 0.7;
+        strengthDelta += 0.65;
       } else {
         strengthDelta -= 0.55;
         strictnessPenaltyProb = 0.16;
@@ -746,6 +829,32 @@ export function evaluateJudgeCabinAdjustment(params: {
     }
   }
 
+  // 1b) RELEVÂNCIA E PORTE DE ESCOLA GRANDE: escolas de maior relevância são SEMPRE mais bem vistas pelos jurados!
+  const relScore = profile.relevanceScore ?? profile.overallIndex;
+  const relGoodwill = profile.relevanceGoodwillBonus ?? 0;
+  if (relGoodwill > 0) {
+    const relArchMult =
+      archetype === 'tradicionalista'
+        ? 1.15
+        : archetype === 'alinhado_bastidores'
+          ? 1.10
+          : archetype === 'sensivel_arquibancada'
+            ? 0.95
+            : 0.72;
+    const prepScale = isUnderprepared && profile.holdingStatus === 'none' ? 0.58 : 1.0;
+    strengthDelta += relGoodwill * relArchMult * prepScale;
+
+    if (relScore >= 76 && !hasQuesitoIncident) {
+      const relDoubtBoost = clamp(((relScore - 74) / 26) * 0.22, 0.06, 0.24);
+      benefitOfDoubtProb = clamp(benefitOfDoubtProb + relDoubtBoost * prepScale, 0, 0.58);
+    }
+    if (relScore >= 82) {
+      strictnessPenaltyProb *= 0.35;
+    } else if (relScore >= 74) {
+      strictnessPenaltyProb *= 0.60;
+    }
+  }
+
   // 2) CANETA PESADA COM ESCOLA RECÉM-PROMOVIDA (calibrada pelo peso da bandeira):
   const promPen = profile.promotedScrutinyPenalty ?? 0;
   if (promPen < 0 && profile.holdingStatus === 'none') {
@@ -768,26 +877,254 @@ export function evaluateJudgeCabinAdjustment(params: {
     }
   }
 
-  // 3) ESCOLAS DA HOLDING ("INCAÍVEIS"): sempre têm vantagem decisiva nas cabines com as melhores notas, fugindo das últimas colocações!
+  // 3) ESCOLAS DA HOLDING ("INCAÍVEIS"): sempre têm vantagem consistente nas cabines sem inflar todas para nota máxima artificial
   if (profile.holdingStatus !== 'none' && profile.holdingStatus !== 'ousted_consideration') {
     const holdingFloorLift =
-      profile.holdingStatus === 'core' ? 1.75 : profile.holdingStatus === 'member' ? 1.45 : 1.05;
+      profile.holdingStatus === 'core' ? 1.15 : profile.holdingStatus === 'member' ? 0.90 : 0.62;
     strengthDelta += holdingFloorLift;
     benefitOfDoubtProb = Math.max(
       benefitOfDoubtProb,
-      profile.holdingStatus === 'core' ? 0.42 : profile.holdingStatus === 'member' ? 0.35 : 0.26
+      profile.holdingStatus === 'core' ? 0.24 : profile.holdingStatus === 'member' ? 0.19 : 0.14
     );
-    strictnessPenaltyProb = profile.holdingStatus === 'probation' ? Math.min(strictnessPenaltyProb, 0.02) : 0;
+    strictnessPenaltyProb = profile.holdingStatus === 'probation' ? Math.min(strictnessPenaltyProb, 0.04) : 0.01;
   }
 
   // Ancora o ajuste pela diferença relativa dentro da divisão para evitar inflação geral de notas
-  const relAnchor = clamp(profile.relativeDelta / 22, -0.85, 0.95);
-  const finalDelta = clamp(strengthDelta + relAnchor * 0.55, -3.8, 5.2);
+  const relAnchor = clamp(profile.relativeDelta / 24, -0.8, 0.85);
+  const finalDelta = clamp(strengthDelta * 0.78 + relAnchor * 0.48, -3.4, 3.6);
 
   return {
     strengthDelta: Number(finalDelta.toFixed(2)),
-    benefitOfDoubtProb: hasQuesitoIncident && profile.holdingStatus === 'none' ? 0 : clamp(benefitOfDoubtProb, 0, 0.55),
+    benefitOfDoubtProb:
+      hasQuesitoIncident && profile.holdingStatus === 'none'
+        ? 0
+        : clamp(benefitOfDoubtProb * 0.72, 0, 0.34),
     strictnessPenaltyProb: clamp(strictnessPenaltyProb, 0, 0.34),
     justificationPrefix,
   };
 }
+
+export interface MaxScoreGateEvaluation {
+  /** Índice composto 0..100 do merecimento real da nota 10,0 nesta cabine */
+  readinessIndex: number;
+  /** Probabilidade (0.04..0.96) de uma nota 10,0 sorteada ser efetivamente CONFIRMADA pela cabine */
+  confirmTenProb: number;
+  /** Probabilidade (0..0.34) de uma nota 9,9 limítrofe subir para 10,0 pelo conjunto da obra */
+  upgradeNineNineProb: number;
+  /** Justificativa contextual realista quando a cabine segura o 10,0 em 9,9 */
+  withholdReason: string;
+}
+
+/**
+ * Crivo inteligente, vivo e realista da NOTA MÁXIMA (10,0) nas cabines de julgamento.
+ * Ao decidir conceder ou segurar um 10,0, cada cabine pondera dinamicamente os 5 pilares reais do Carnaval:
+ *  1) O desfile na avenida (execução do quesito, barracão/fantasias/ensaios, ausência de falhas e impacto na pista)
+ *  2) Segmentos renomados (reputação, títulos e maestria técnica do profissional responsável pelo quesito)
+ *  3) Tamanho / porte da escola (Gigante / Grande vs Média / Pequena, relevância e força de comunidade)
+ *  4) Tradição e peso da bandeira (títulos históricos, idade, prestígio e boa impressão recente)
+ *  5) Participação na Holding Secreta (peso político de bastidores conforme o arquétipo da cabine)
+ */
+export function evaluateMaxScoreEligibility(params: {
+  profile?: SchoolJudgingWeightSummary;
+  archetype: JudgeArchetype;
+  school: School;
+  tier: number;
+  baseQuesitoStrength: number;
+  segmentMasteryRating: number;
+  segmentReputation: number;
+  hasQuesitoIncident: boolean;
+  hasMajorTrackFailure: boolean;
+  isUnderprepared: boolean;
+  isBrilliantParade: boolean;
+  isArrebatador: boolean;
+  prepAvg: number;
+  ensaiosCount: number;
+}): MaxScoreGateEvaluation {
+  const {
+    profile,
+    archetype,
+    school,
+    tier,
+    baseQuesitoStrength,
+    segmentMasteryRating,
+    segmentReputation,
+    hasQuesitoIncident,
+    hasMajorTrackFailure,
+    isUnderprepared,
+    isBrilliantParade,
+    isArrebatador,
+    prepAvg,
+    ensaiosCount,
+  } = params;
+
+  // Referência de excelência da pista ajustada pela divisão (Especial exige sarrafo altíssimo; grupos inferiores são relativos)
+  const tierParadeRef = Math.max(48, 90 - (tier - 1) * 7.2);
+
+  // 1) PILAR DESFILE (0..100): execução real do quesito + acabamento do barracão + ensaios + clima na avenida
+  const execScore = clamp(52 + (baseQuesitoStrength - tierParadeRef) * 3.4, 8, 100);
+  const prepComponent = clamp((prepAvg - 54) * 1.9 + Math.min(10, ensaiosCount) * 2.2, 10, 100);
+  let paradeScore = execScore * 0.68 + prepComponent * 0.32;
+  if (isBrilliantParade) paradeScore += 9;
+  if (isArrebatador) paradeScore += 7;
+  if (hasMajorTrackFailure) paradeScore -= 14;
+  if (isUnderprepared) paradeScore -= 18;
+  if (hasQuesitoIncident) paradeScore -= 34;
+  paradeScore = clamp(paradeScore, 5, 100);
+
+  // 2) PILAR SEGMENTOS RENOMADOS (0..100): renome + maestria técnica na avenida
+  const segTierOffset = (tier - 1) * 5.2;
+  const segCombined = segmentMasteryRating * 0.62 + segmentReputation * 0.38 + segTierOffset;
+  const segmentScore = clamp((segCombined - 53) * 2.25, 10, 100);
+
+  // 3) PILAR TAMANHO / PORTE DA ESCOLA (0..100): Gigante/Grande vs Média/Pequena + relevância + massa
+  const sizeTierBase =
+    profile?.sizeTier === 'Gigante'
+      ? 96
+      : profile?.sizeTier === 'Grande'
+        ? 85
+        : profile?.sizeTier === 'Média-Grande'
+          ? 72
+          : profile?.sizeTier === 'Média'
+            ? 58
+            : profile?.sizeTier === 'Emergente'
+              ? 44
+              : 34;
+  const relevanceBase = profile?.relevanceScore ?? school.prestige;
+  const sizeScore = clamp(
+    sizeTierBase * 0.52 + relevanceBase * 0.32 + (profile?.components.community ?? school.community) * 0.16,
+    18,
+    100
+  );
+
+  // 4) PILAR TRADIÇÃO (0..100): títulos históricos, antiguidade, prestígio, peso da bandeira e memória recente
+  const titlesFactor = Math.min(34, school.historicalTitles * 4.2 + school.accessTitles * 1.6);
+  const ageFactor = Math.min(16, Math.max(0, (2027 - school.foundedYear) / 5.5));
+  const memoryFactor = Math.min(10, (profile?.goodImpressionBonus ?? 0) * 6);
+  const promotedDrag = Math.max(-16, (profile?.promotedScrutinyPenalty ?? 0) * 7.5);
+  const traditionScore = clamp(
+    school.prestige * 0.48 + titlesFactor + ageFactor + memoryFactor + promotedDrag,
+    15,
+    100
+  );
+
+  // 5) PILAR HOLDING SECRETA (0..100): cúpula dominante vs fora da Holding
+  const holdingScore =
+    profile?.holdingStatus === 'core'
+      ? 98
+      : profile?.holdingStatus === 'member'
+        ? 87
+        : profile?.holdingStatus === 'probation'
+          ? 72
+          : profile?.patronStatus === 'active'
+            ? 58
+            : 34;
+
+  // Cada arquétipo de cabine pesa os 5 pilares de forma viva e distinta!
+  let wParade = 0.42;
+  let wSegment = 0.22;
+  let wSize = 0.14;
+  let wTradition = 0.12;
+  let wHolding = 0.10;
+
+  if (archetype === 'tecnico_rigoroso') {
+    wParade = 0.50;
+    wSegment = 0.27;
+    wSize = 0.10;
+    wTradition = 0.08;
+    wHolding = 0.05;
+  } else if (archetype === 'tradicionalista') {
+    wParade = 0.34;
+    wSegment = 0.21;
+    wSize = 0.17;
+    wTradition = 0.20;
+    wHolding = 0.08;
+  } else if (archetype === 'sensivel_arquibancada') {
+    wParade = 0.45;
+    wSegment = 0.18;
+    wSize = 0.19;
+    wTradition = 0.12;
+    wHolding = 0.06;
+  } else {
+    // alinhado_bastidores
+    wParade = 0.30;
+    wSegment = 0.18;
+    wSize = 0.15;
+    wTradition = 0.12;
+    wHolding = 0.25;
+  }
+
+  let readiness =
+    paradeScore * wParade +
+    segmentScore * wSegment +
+    sizeScore * wSize +
+    traditionScore * wTradition +
+    holdingScore * wHolding;
+
+  // Em divisões de acesso/bairros (tier >= 2), os jurados calibram o porte e a tradição relativamente ao nível da divisão!
+  if (tier >= 2) {
+    const tierStatureRelief = Math.min(13, (tier - 1) * 4.2);
+    readiness = readiness * 0.86 + paradeScore * 0.14 + tierStatureRelief;
+  }
+
+  // Sem desfile forte, nem escola gigante gabarita todas as cabines; com incidente no quesito, o 10,0 despenca!
+  if (hasQuesitoIncident) {
+    readiness = Math.min(readiness, 44);
+  } else if (isUnderprepared && profile?.holdingStatus === 'none') {
+    readiness = Math.min(readiness, 58);
+  }
+
+  // "Zebra brilhante": escola menor que faz desfile antológico com segmento afinado conquista a cabine técnica/arquibancada!
+  if (
+    !hasQuesitoIncident &&
+    isBrilliantParade &&
+    paradeScore >= 82 &&
+    (archetype === 'tecnico_rigoroso' || archetype === 'sensivel_arquibancada')
+  ) {
+    readiness += 6;
+  }
+
+  const readinessIndex = clamp(Math.round(readiness), 5, 99);
+
+  // Curva sigmoide realista para confirmação do 10,0:
+  //  - readiness ~92 (Gigante + Holding + Segmento Renomado + Desfile impecável): ~91% confirma 10,0
+  //  - readiness ~82 (Escola grande bem preparada + bom segmento): ~80% confirma 10,0
+  //  - readiness ~70 (Escola média com bom desfile): ~58% confirma 10,0
+  //  - readiness ~58 (Escola emergente/pequena ou segmento comum): ~31% confirma 10,0
+  //  - readiness ~42 (Desfile irregular ou incidente): ~9% confirma 10,0
+  let confirmTenProb = 1 / (1 + Math.exp(-(readinessIndex - 66.5) / 10.5));
+  if (hasQuesitoIncident) {
+    confirmTenProb = Math.min(confirmTenProb, profile?.holdingStatus === 'core' ? 0.18 : 0.08);
+  }
+  confirmTenProb = clamp(confirmTenProb, 0.05, 0.94);
+
+  // Chance de um 9,9 limítrofe ser premiado com 10,0 pelo peso do conjunto (só se o desfile não teve falha!)
+  let upgradeNineNineProb = 0;
+  if (!hasQuesitoIncident && !isUnderprepared && readinessIndex >= 72) {
+    upgradeNineNineProb = clamp(((readinessIndex - 70) / 30) * 0.30, 0.04, 0.32);
+    if (profile?.holdingStatus === 'core' && archetype === 'alinhado_bastidores') {
+      upgradeNineNineProb = Math.min(0.36, upgradeNineNineProb + 0.06);
+    }
+  }
+
+  // Identifica o fator mais fraco para gerar justificativa autêntica quando o jurado segura o 10,0 em 9,9
+  let withholdReason = 'Cabine exigiu excelência absoluta para conceder a nota máxima neste quesito';
+  if (hasQuesitoIncident) {
+    withholdReason = 'Intercorrência visível na passagem impediu a concessão da nota máxima';
+  } else if (isUnderprepared || paradeScore < 65) {
+    withholdReason = 'Acabamento e preparo da passagem ficaram abaixo do sarrafo de nota máxima';
+  } else if (segmentScore < 62) {
+    withholdReason = 'Execução do segmento ainda sem a assinatura de excelência exigida para o 10,0';
+  } else if (sizeScore < 55 || traditionScore < 55) {
+    withholdReason = 'Régua rigorosa da cabine com agremiação de menor porte e tradição na divisão';
+  } else if (archetype === 'tecnico_rigoroso') {
+    withholdReason = 'Cabine técnica detectou detalhe milimétrico que impediu o 10,0 absoluto';
+  }
+
+  return {
+    readinessIndex,
+    confirmTenProb: Number(confirmTenProb.toFixed(3)),
+    upgradeNineNineProb: Number(upgradeNineNineProb.toFixed(3)),
+    withholdReason,
+  };
+}
+

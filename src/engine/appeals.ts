@@ -432,7 +432,7 @@ export function generateCpuAppealsForDivision(
   const skipSchoolId = state.directorMode ? null : state.playerSchoolId;
 
   // 1. Escolas da IA rebaixadas agem por vontade própria: SOMENTE quem tem moral na Holding pode pedir virada de mesa!
-  const isBottomTier = div.tier === (div.city === 'RJ' ? 5 : 7);
+  const isBottomTier = div.tier === (div.city === 'RJ' ? 5 : 8);
   if (!isBottomTier && !div.regulation.viradaDeMesaActive) {
     const relegatedCpu = results
       .filter((r) => r.status === 'relegated' && r.schoolId !== skipSchoolId)
@@ -981,7 +981,7 @@ export function fileLeagueAppeal(
   }
 
   if (params.type === 'virada_de_mesa') {
-    const isBottomTier = div.tier === (div.city === 'RJ' ? 5 : 7);
+    const isBottomTier = div.tier === (div.city === 'RJ' ? 5 : 8);
     if (isBottomTier) {
       return {
         nextState: state,
