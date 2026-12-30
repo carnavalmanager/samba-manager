@@ -889,6 +889,70 @@ export interface SchoolExecutiveBoard {
   lastActionNote?: string;
 }
 
+export type FormerPresidentOppositionPosture =
+  | 'fiscalizacao_tecnica'
+  | 'cobranca_ativa'
+  | 'oposicao_ofensiva';
+
+export type FormerPresidentSeatStatus = 'temporary_automatic' | 'elected_councilor';
+
+export type FormerPresidentOppositionActionType =
+  | 'fiscal_vote_approve_caveats'
+  | 'fiscal_vote_reject_accounts'
+  | 'floor_speech_oversight'
+  | 'motion_impeachment_pressure'
+  | 'build_council_base';
+
+export interface FormerPresidentCouncilSeat {
+  personName: string;
+  isPlayer: boolean;
+  previousTermStartYear: number;
+  previousTermEndYear: number;
+  electionLostYear: number;
+  /** Ano-limite estrito do assento automático temporário (ano da próxima eleição da escola) */
+  expiresAtElectionYear: number;
+  status: FormerPresidentSeatStatus;
+  /** Direitos estatutários explícitos no Conselho Deliberativo */
+  hasVoice: true;
+  hasVote: true;
+  /** Força política e credibilidade como fiscal/oposição (20..95) */
+  oppositionInfluence: number;
+  /** Pressão fiscal adicionada ao rigor do Conselho (0..22) */
+  fiscalPressure: number;
+  /** Postura reativa frente aos resultados e finanças da gestão atual */
+  posture: FormerPresidentOppositionPosture;
+  /** Controle de ações realizadas na temporada */
+  lastActionYear?: number;
+  actionsUsedThisYear?: FormerPresidentOppositionActionType[];
+  /** Indica moção formal de impeachment/auditoria protocolada nesta temporada */
+  impeachmentMotionYear?: number;
+  /** Se a condição de permanência na próxima eleição aguarda decisão do jogador */
+  councilElectionPending?: boolean;
+  /** Chance estimada (0..100) de conquistar vaga efetiva na eleição do Conselho */
+  councilReelectionOddsPct?: number;
+  /** Último parecer ou pronunciamento em plenária */
+  lastStatement: string;
+  /** Total de auditorias e cobranças formais abertas durante o mandato */
+  auditsTriggered: number;
+}
+
+export interface ElectedFormerPresidentCouncilor {
+  personName: string;
+  isPlayer: boolean;
+  electedYear: number;
+  termEndYear: number;
+  influence: number;
+  lastNote: string;
+}
+
+export interface FormerPresidentSeatOutcome {
+  personName: string;
+  isPlayer: boolean;
+  electionYear: number;
+  outcome: 'elected_to_council' | 'did_not_run' | 'not_reelected' | 'left_school';
+  summary: string;
+}
+
 export interface SchoolDeliberativeCouncil {
   chairName: string;
   seatsCount: number; // 21..60 conselheiros
@@ -896,6 +960,12 @@ export interface SchoolDeliberativeCouncil {
   fiscalRigor: number; // 45..98
   stance: CouncilStance;
   lastResolution: string;
+  /** Assento automático temporário (voz e voto) do ex-presidente derrotado na última eleição, válido até a próxima eleição */
+  formerPresidentSeat?: FormerPresidentCouncilSeat | null;
+  /** Ex-presidentes que venceram a eleição do Conselho seguinte e mantiveram cadeira efetiva */
+  electedFormerPresidents?: ElectedFormerPresidentCouncilor[];
+  /** Histórico recente de transições/expirações de assentos de ex-presidentes */
+  seatHistory?: FormerPresidentSeatOutcome[];
 }
 
 export interface SchoolGeneralSecretary {
@@ -1638,7 +1708,10 @@ export interface PresidencyEvent {
     | 'election_lost'
     | 'term_ended'
     | 'impeachment_survived'
-    | 'impeached';
+    | 'impeached'
+    | 'council_seat_won'
+    | 'council_seat_lost'
+    | 'council_seat_forfeited';
   votesFor: number;
   votesAgainst: number;
   summary: string;
@@ -1654,6 +1727,16 @@ export interface PresidencyState {
   impeachmentReason?: string;
   electionPending: boolean;
   canChangeSchool: boolean;
+  /** Ativo quando o jogador perdeu a eleição presidencial e permanece no Conselho Deliberativo com voz e voto */
+  councilOppositionMode?: boolean;
+  /** Tipo de assento ocupado pelo jogador no Conselho da escola */
+  councilSeatStatus?: 'temporary_automatic' | 'elected_councilor' | 'expired';
+  /** Ano-limite estrito do assento temporário (próxima eleição da escola) */
+  councilSeatExpiresYear?: number;
+  /** True quando chegou a eleição seguinte e o jogador precisa decidir se concorre ao Conselho */
+  councilElectionPending?: boolean;
+  /** Nome do ex-presidente (jogador) que ocupa o assento no Conselho */
+  formerPresidentName?: string;
   lastEvent?: PresidencyEvent;
 }
 
@@ -1965,6 +2048,63 @@ export interface MathHomeostasisState {
   divisionMetrics: Partial<Record<DivisionId, MathHomeostasisDivisionMetrics>>;
 }
 
+/** Limite técnico seguro de inteiro JS para `year * 100 + 12 <= Number.MAX_SAFE_INTEGER` (90 trilhões de anos — jogo sem ano limite). */
+export const MAX_SAFE_GAME_YEAR = 90_000_000_000_000;
+
+export interface AltaCupulaRelegationShieldRule {
+  /** Ativa ou desativa a blindagem contra rebaixamento nesta divisão */
+  enabled: boolean;
+  /** Quantidade máxima de escolas protegidas escolhida para a divisão */
+  maxSchools: number;
+  /** IDs das escolas escolhidas para nunca terminarem a apuração na zona de rebaixamento */
+  schoolIds: string[];
+  /** Ano inicial de vigência da regra */
+  startYear: number;
+  /** Duração em anos (temporadas) da proteção */
+  durationYears: number;
+  /** Quando true, a regra permanece ativa indefinidamente (sem expiração) */
+  infinite?: boolean;
+}
+
+export interface AltaCupulaTopSixRotationRule {
+  /** Ativa ou desativa o revezamento obrigatório entre as 6 primeiras */
+  enabled: boolean;
+  /** IDs das escolas (até 6) que ficarão sempre revezando no Top 6 da divisão */
+  schoolIds: string[];
+  /** Ano inicial de vigência da regra */
+  startYear: number;
+  /** Duração em anos (temporadas) em que as escolas ficarão revezando no Top 6 */
+  durationYears: number;
+  /** Quando true, a regra permanece ativa indefinidamente (sem expiração) */
+  infinite?: boolean;
+}
+
+export interface AltaCupulaChampionDayRule {
+  /** Ativa ou desativa a regra de dia obrigatório da campeã */
+  enabled: boolean;
+  /** Dia de desfile de onde sempre sairá a campeã (1..paradeNights) */
+  championDay: number;
+  /** Ano inicial de vigência da regra */
+  startYear: number;
+  /** Duração em anos (temporadas) em que a campeã sairá sempre deste dia */
+  durationYears: number;
+  /** Quando true, a regra permanece ativa indefinidamente (sem expiração) */
+  infinite?: boolean;
+}
+
+export interface AltaCupulaDivisionConfig {
+  relegationShield: AltaCupulaRelegationShieldRule;
+  topSixRotation: AltaCupulaTopSixRotationRule;
+  championDayRule: AltaCupulaChampionDayRule;
+}
+
+export interface AltaCupulaModConfig {
+  /** Chave mestra para ativar ou desativar o mod Alta Cúpula */
+  enabled: boolean;
+  /** Regras do Grupo Fechado por divisão */
+  divisions: Partial<Record<DivisionId, AltaCupulaDivisionConfig>>;
+}
+
 export interface GameState {
   version: number;
   saveSlotId?: string;
@@ -2027,6 +2167,8 @@ export interface GameState {
   youtubeNationalTop10?: YoutubeSambaRankEntry[];
   /** Histórico anual dos rankings de Janeiro no YouTube (últimas 12 temporadas) */
   youtubeSambaHistory?: SeasonYoutubeSambaSnapshot[];
+  /** Mod "Alta Cúpula" (Grupo Fechado) configurável no Editor do Jogo */
+  altaCupulaMod?: AltaCupulaModConfig;
   lastSavedAt: string;
 }
 

@@ -1190,9 +1190,9 @@ export function SchoolsDirectoryView({
                       </p>
                     ) : (
                       <div className="space-y-2 rounded-lg bg-[#0B0E14] p-3">
-                        {selectedChanges.map((ev) => (
+                        {selectedChanges.map((ev, idx) => (
                           <div
-                            key={ev.id}
+                            key={`${ev.id}_${idx}`}
                             className="border-b border-white/6 pb-2 last:border-b-0 last:pb-0"
                           >
                             <div className="flex items-center justify-between text-[10px]">
@@ -1302,12 +1302,12 @@ export function SchoolsDirectoryView({
           ) : (
             <div className="overflow-hidden rounded-xl border border-[#252B3B] bg-[#11141C]">
               <div className="divide-y divide-white/6">
-                {filteredChanges.map((ev) => {
+                {filteredChanges.map((ev, idx) => {
                   const sc = state.schools[ev.schoolId];
                   const div = state.divisions[ev.divisionId];
                   return (
                     <div
-                      key={ev.id}
+                      key={`${ev.id}_${idx}`}
                       className="flex flex-col gap-2 px-5 py-3.5 hover:bg-white/[0.02] sm:flex-row sm:items-center sm:justify-between"
                     >
                       <div className="flex min-w-0 items-start gap-3">

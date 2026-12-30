@@ -58,6 +58,7 @@ import {
   evaluateVoterUnderHoldingInfluence,
   recordHoldingPlenaryOutcome,
 } from './holding';
+import { getAltaCupulaProtectedSchoolIds } from './altaCupula';
 import { evaluateHoldingMoralForSchool } from './appeals';
 import { rankDivisionResults } from './scoring';
 
@@ -2551,7 +2552,8 @@ export function holdRegulationPlenary(
           existingRes,
           updatedDiv.regulation,
           updatedDiv.city,
-          updatedDiv.tier === 1
+          updatedDiv.tier === 1,
+          getAltaCupulaProtectedSchoolIds(state, divisionId)
         );
       }
     }

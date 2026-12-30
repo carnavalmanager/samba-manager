@@ -179,6 +179,10 @@ export function MarketView({
   );
 
   const isCarnavalesco = state.playerRole === 'carnavalesco' && !state.directorMode;
+  const isCouncilOpposition = Boolean(
+    !state.directorMode && state.presidency?.councilOppositionMode
+  );
+  const isExecutiveReadOnly = isCarnavalesco || isCouncilOpposition;
   const presidentName = getSchoolPresidentName(school);
   const currentMonth = getCurrentMonthInfo(state);
   const marketWindowClosed =
@@ -189,10 +193,10 @@ export function MarketView({
         (p) => p.schoolId === school.id && p.role === selectedPro.role
       )
   );
-  const isLocked = state.phase === 'apuracao' || isCarnavalesco || marketWindowClosed;
+  const isLocked = state.phase === 'apuracao' || isExecutiveReadOnly || marketWindowClosed;
   const isHireLocked =
     state.phase === 'apuracao' ||
-    isCarnavalesco ||
+    isExecutiveReadOnly ||
     (marketWindowClosed && !isSelectedRoleVacant);
 
   const selectedCarnRenewCheck: { allowed: boolean; reason?: string } =
@@ -295,7 +299,7 @@ export function MarketView({
         <MspbAcademyPanel
           state={state}
           schoolId={schoolId}
-          isLocked={state.phase === 'apuracao' || isCarnavalesco}
+          isLocked={state.phase === 'apuracao' || isExecutiveReadOnly}
           onUpgradeAcademy={() => onUpgradeAcademy?.()}
           onChangeMethodology={(m) => onChangeAcademyMethodology?.(m)}
           onRunIntensiveCamp={() => onRunAcademyIntensiveCamp?.()}
@@ -309,7 +313,7 @@ export function MarketView({
         <CarnavalescoGenerationPanel
           state={state}
           schoolId={schoolId}
-          isLocked={state.phase === 'apuracao' || isCarnavalesco}
+          isLocked={state.phase === 'apuracao' || isExecutiveReadOnly}
           onSponsorProspect={(id) => onSponsorNewGenCarnavalesco?.(id)}
           onHireProspect={(id) => onHireNewGenCarnavalesco?.(id)}
           onInspectCarnavalesco={onInspectCarnavalesco}

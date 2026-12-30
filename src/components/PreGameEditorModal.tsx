@@ -6,6 +6,7 @@
 import { useMemo, useState } from 'react';
 import {
   Building2,
+  Crown,
   Download,
   Landmark,
   Plus,
@@ -25,6 +26,7 @@ import {
   DivisionId,
   GameState,
   LeagueId,
+  MAX_SAFE_GAME_YEAR,
   Professional,
   STAFF_ROLE_LABELS,
   School,
@@ -37,6 +39,7 @@ import {
   resolveWikipediaEmblemUrl,
 } from '../data/schoolEmblems';
 import { SchoolCrest } from './SchoolCrest';
+import { AltaCupulaEditorPanel } from './AltaCupulaEditorPanel';
 
 function safeNum(raw: string, fallback = 0): number {
   const n = Number(raw);
@@ -48,18 +51,22 @@ interface PreGameEditorModalProps {
   onApplyState: (nextState: GameState) => void;
   onResetDefault: () => void;
   onClose: () => void;
+  initialTab?: EditorTab;
+  isInGame?: boolean;
 }
 
-type EditorTab = 'schools' | 'staff' | 'leagues' | 'patrons' | 'json';
+export type EditorTab = 'schools' | 'staff' | 'leagues' | 'patrons' | 'alta_cupula' | 'json';
 
 export function PreGameEditorModal({
   state,
   onApplyState,
   onResetDefault,
   onClose,
+  initialTab = 'schools',
+  isInGame = false,
 }: PreGameEditorModalProps) {
   const [draft, setDraft] = useState<GameState>(() => JSON.parse(JSON.stringify(state)) as GameState);
-  const [tab, setTab] = useState<EditorTab>('schools');
+  const [tab, setTab] = useState<EditorTab>(initialTab);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   // Escolas
@@ -343,10 +350,10 @@ export function PreGameEditorModal({
             </div>
             <div className="min-w-0">
               <h2 className="font-display text-sm sm:text-base font-semibold text-[#F7F5F0]">
-                Editor Completo do Jogo (Pré-Partida)
+                {isInGame ? 'Editor do Jogo & Mods' : 'Editor Completo do Jogo (Pré-Partida)'}
               </h2>
               <p className="text-[11px] text-[#98A0B3]">
-                Edite escolas, quadras, emblemas, presidentes, segmentos, ligas, regulamentos e contraventores.
+                Edite escolas, quadras, emblemas, presidentes, segmentos, ligas, regulamentos, contraventores e o mod Alta Cúpula.
               </p>
             </div>
           </div>
@@ -354,7 +361,7 @@ export function PreGameEditorModal({
             <button
               type="button"
               onClick={handleSaveAll}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#D4AF37] px-3.5 py-2 text-xs font-semibold text-[#090B10] hover:bg-[#E4C252] cursor-pointer"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#D4AF37] px-3.5 py-2 text-xs font-semibold text-[#090B10] hover:bg-[#E4C252] whitespace-nowrap cursor-pointer"
             >
               <Save className="h-3.5 w-3.5" />
               Salvar Alterações
@@ -377,6 +384,11 @@ export function PreGameEditorModal({
             { id: 'staff' as const, label: `Segmentos (${Object.keys(draft.professionals).length})`, icon: Users },
             { id: 'leagues' as const, label: `Ligas & Regulamentos (${Object.keys(draft.divisions).length})`, icon: Landmark },
             { id: 'patrons' as const, label: `Contraventores (${patronList.length})`, icon: Shield },
+            {
+              id: 'alta_cupula' as const,
+              label: draft.altaCupulaMod?.enabled ? 'Alta Cúpula · ON' : 'Alta Cúpula',
+              icon: Crown,
+            },
             { id: 'json' as const, label: 'Geral & JSON', icon: Download },
           ].map((item) => {
             const Icon = item.icon;
@@ -388,7 +400,9 @@ export function PreGameEditorModal({
                 className={`inline-flex items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs font-medium whitespace-nowrap cursor-pointer ${
                   tab === item.id
                     ? 'border-[#D4AF37] text-[#F2D675]'
-                    : 'border-transparent text-[#98A0B3] hover:text-white'
+                    : item.id === 'alta_cupula' && draft.altaCupulaMod?.enabled
+                      ? 'border-transparent text-emerald-300 hover:text-emerald-200'
+                      : 'border-transparent text-[#98A0B3] hover:text-white'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -1185,21 +1199,41 @@ export function PreGameEditorModal({
             </div>
           )}
 
+          {/* MOD ALTA CÚPULA (GRUPO FECHADO) */}
+          {tab === 'alta_cupula' && (
+            <AltaCupulaEditorPanel
+              draft={draft}
+              onChangeMod={(nextMod) =>
+                setDraft((prev) => ({
+                  ...prev,
+                  altaCupulaMod: nextMod,
+                }))
+              }
+              onNotify={(msg) => setStatusMsg(msg)}
+            />
+          )}
+
           {/* GERAL & JSON */}
           {tab === 'json' && (
             <div className="space-y-4 rounded-xl border border-[#252B3B] bg-[#11141C] p-5 text-xs">
               <div className="flex flex-wrap items-center gap-3">
                 <label className="space-y-1">
-                  <span className="block text-[#98A0B3]">Ano Inicial da Temporada</span>
+                  <span className="block text-[#98A0B3]">Ano da Temporada (Sem limite · Infinito)</span>
                   <input
                     type="number"
                     min={2027}
-                    max={2100}
+                    max={MAX_SAFE_GAME_YEAR}
                     value={draft.year}
                     onChange={(e) =>
-                      setDraft((prev) => ({ ...prev, year: Math.max(2027, Math.min(2100, Math.round(safeNum(e.target.value, prev.year)))) }))
+                      setDraft((prev) => ({
+                        ...prev,
+                        year: Math.max(
+                          2027,
+                          Math.min(MAX_SAFE_GAME_YEAR, Math.round(safeNum(e.target.value, prev.year)))
+                        ),
+                      }))
                     }
-                    className="w-36 rounded-lg border border-[#252B3B] bg-[#0D1017] px-3 py-2 font-mono text-[#F1EFEA]"
+                    className="w-52 rounded-lg border border-[#252B3B] bg-[#0D1017] px-3 py-2 font-mono tabular-nums text-[#F1EFEA]"
                   />
                 </label>
                 <button

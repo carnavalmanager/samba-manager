@@ -19,6 +19,10 @@ import {
   SchoolParadeResult,
   StaffRole,
 } from '../types/carnaval';
+import {
+  applyAltaCupulaModToDivisionResults,
+  getAltaCupulaProtectedSchoolIds,
+} from './altaCupula';
 import { getDivisionHoldingMemberIds } from './holding';
 import {
   JUDGE_ARCHETYPE_LABELS,
@@ -1147,7 +1151,18 @@ export function simulateDivisionParades(
   // fugindo das últimas colocações sem perder a disputa competitiva entre elas!
   enforceHoldingTopScoresInDivision(rawResults, division, schools, holdingMemberIds);
 
-  return calibrateDivisionResultsMathematically(rawResults, division, schools, holdingMemberIds);
+  const altaCupulaShieldIds = getAltaCupulaProtectedSchoolIds(context, division.id);
+  const combinedProtectedIds = new Set<string>([...holdingMemberIds, ...altaCupulaShieldIds]);
+
+  const calibrated = calibrateDivisionResultsMathematically(
+    rawResults,
+    division,
+    schools,
+    combinedProtectedIds
+  );
+
+  // Mod "Alta Cúpula" (Grupo Fechado): blindagem contra descenso, revezamento no Top 6 e dia da campeã
+  return applyAltaCupulaModToDivisionResults(calibrated, division, context, holdingMemberIds);
 }
 
 function recalcResultTotals(res: SchoolParadeResult): void {

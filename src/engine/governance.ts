@@ -84,6 +84,7 @@ export function isSchoolInLeague(
 export function canPlayerActInDivision(state: GameState, divisionId: DivisionId): boolean {
   if (state.directorMode) return true;
   if (state.playerRole === 'carnavalesco') return false;
+  if (state.presidency?.councilOppositionMode) return false;
   return isSchoolInDivision(state, state.playerSchoolId, divisionId);
 }
 
@@ -94,6 +95,7 @@ export function canPlayerActInDivision(state: GameState, divisionId: DivisionId)
 export function canPlayerActInLeague(state: GameState, leagueId: LeagueId): boolean {
   if (state.directorMode) return true;
   if (state.playerRole === 'carnavalesco') return false;
+  if (state.presidency?.councilOppositionMode) return false;
   return isSchoolInLeague(state, state.playerSchoolId, leagueId);
 }
 

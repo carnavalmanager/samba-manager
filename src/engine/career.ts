@@ -32,13 +32,87 @@ import {
   recordElectionLossCooldown,
 } from './governance';
 import { computeCarnavalescoCareerSummary } from './carnavalescoHistory';
+import {
+  buildInitialSchoolBoard,
+  computeBoardGovernanceHealth,
+  computeFormerPresidentCouncilOdds,
+  computeSchoolBoardEffects,
+  deriveCouncilStance,
+  installFormerPresidentCouncilSeat,
+  resolveAiFormerPresidentCouncilPermanence,
+} from './schoolBoard';
 
 export const TERM_LENGTH_YEARS = 3;
 export const PLAYER_CARNAVALESCO_ID = 'pro_player_carnavalesco';
 
+const OPPONENT_FIRST_NAMES = [
+  'Antônio', 'Carlos', 'Roberto', 'Fernando', 'Marcelo', 'Paulo', 'Cláudia', 'Patrícia',
+  'Mônica', 'Sandra', 'Jorge', 'Sérgio', 'Wagner', 'Flávio', 'Lúcia', 'Cristina',
+];
+const OPPONENT_LAST_NAMES = [
+  'Almeida', 'Cardoso', 'Nogueira', 'Ferreira', 'Mendes', 'Teixeira', 'Barbosa', 'Cavalcanti',
+  'Oliveira', 'Santana', 'Ribeiro', 'Guimarães', 'Monteiro', 'Azevedo', 'Machado', 'Peixoto',
+];
+
+function pickOpponentPresidentName(schoolId: string, year: number, prevName?: string): string {
+  const seedStr = `opp-pres-${schoolId}-${year}`;
+  let h = 2166136261;
+  for (let i = 0; i < seedStr.length; i++) {
+    h ^= seedStr.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const base = Math.abs(h);
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const fn = OPPONENT_FIRST_NAMES[(base + attempt * 7) % OPPONENT_FIRST_NAMES.length];
+    const ln = OPPONENT_LAST_NAMES[((base >> 4) + attempt * 11) % OPPONENT_LAST_NAMES.length];
+    const full = `${fn} ${ln}`;
+    if (!prevName || full.toLowerCase() !== prevName.toLowerCase()) return full;
+  }
+  return `Chapa de Oposição (${year})`;
+}
+
 export function getEffectivePlayerRole(state: GameState): PlayerRole {
   if (state.playerRole === 'carnavalesco') return 'carnavalesco';
   return 'president';
+}
+
+export function isPlayerInCouncilOpposition(state: GameState): boolean {
+  if (state.directorMode) return false;
+  if (getEffectivePlayerRole(state) !== 'president') return false;
+  return Boolean(state.presidency?.councilOppositionMode && state.playerSchoolId);
+}
+
+export function isPlayerExecutivePresident(state: GameState): boolean {
+  if (state.directorMode) return false;
+  if (getEffectivePlayerRole(state) !== 'president') return false;
+  if (state.presidency?.councilOppositionMode) return false;
+  return Boolean(state.playerSchoolId);
+}
+
+/**
+ * Quando o jogador opta por sair da escola enquanto ocupava assento no Conselho Deliberativo,
+ * transfere o assento para condução pela IA até a próxima eleição daquela escola (continuidade viva).
+ */
+export function detachPlayerFromFormerPresidentSeat(
+  schools: Record<string, School>,
+  schoolId: string | null | undefined
+): Record<string, School> {
+  if (!schoolId) return schools;
+  const sc = schools[schoolId];
+  const seat = sc?.internalBoard?.deliberativeCouncil.formerPresidentSeat;
+  if (!sc || !sc.internalBoard || !seat || !seat.isPlayer) return schools;
+  const nextBoard = structuredClone(sc.internalBoard);
+  if (nextBoard.deliberativeCouncil.formerPresidentSeat) {
+    nextBoard.deliberativeCouncil.formerPresidentSeat.isPlayer = false;
+    nextBoard.deliberativeCouncil.formerPresidentSeat.councilElectionPending = false;
+  }
+  return {
+    ...schools,
+    [schoolId]: {
+      ...sc,
+      internalBoard: nextBoard,
+    },
+  };
 }
 
 export interface CarnavalescoContractRuleCheck {
@@ -529,6 +603,56 @@ export function evaluateCareerAfterSeason(state: GameState): GameState {
 
   if (role === 'president') {
     const prev = state.presidency ?? createPresidency(school.id, state.year);
+
+    // Se o jogador está atuando como Ex-Presidente em Assento no Conselho Deliberativo (Oposição Institucional)
+    if (prev.councilOppositionMode) {
+      const board = school.internalBoard
+        ? structuredClone(school.internalBoard)
+        : buildInitialSchoolBoard(school, div, state.year);
+      const seat = board.deliberativeCouncil.formerPresidentSeat;
+      const expiresYear =
+        seat?.expiresAtElectionYear ?? prev.councilSeatExpiresYear ?? school.presidentTermEndYear ?? state.year;
+      const reachedNextElection = state.year >= expiresYear;
+      const newsItems = [...state.news];
+
+      if (seat && seat.isPlayer) {
+        seat.councilReelectionOddsPct = computeFormerPresidentCouncilOdds(seat, school, total);
+        seat.councilElectionPending = reachedNextElection;
+        if (reachedNextElection) {
+          newsItems.unshift({
+            id: `news_pl_council_elec_open_${state.year}_${school.id}`,
+            year: state.year,
+            city: school.city,
+            type: 'regulation' as const,
+            headline: `Eleição do Conselho na ${school.shortName} (${state.year}): destino do ex-presidente em jogo`,
+            detail: `O assento ${seat.status === 'elected_councilor' ? 'efetivo' : 'automático temporário'} de ${seat.personName} chegou ao fim do prazo (${expiresYear}). Decida se vai concorrer nas urnas do Conselho para permanecer.`,
+          });
+        }
+      }
+
+      return {
+        ...state,
+        schools: {
+          ...state.schools,
+          [school.id]: {
+            ...school,
+            internalBoard: board,
+          },
+        },
+        presidency: {
+          ...prev,
+          schoolId: school.id,
+          impeachmentPending: false,
+          impeachmentReason: undefined,
+          electionPending: false,
+          councilElectionPending: Boolean(seat?.isPlayer && reachedNextElection),
+          councilSeatExpiresYear: expiresYear,
+          canChangeSchool: true,
+        },
+        news: newsItems.slice(0, 60),
+      };
+    }
+
     let delta = 0;
 
     if (res) {
@@ -550,16 +674,32 @@ export function evaluateCareerAfterSeason(state: GameState): GameState {
     else if (school.budget < 0) delta -= 5;
     else if (school.budget > school.annualRevenue * 0.2) delta += 3;
 
+    // Pressão reativa de eventual ex-presidente IA sentado na oposição institucional do Conselho da escola do jogador
+    const aiOppSeat = school.internalBoard?.deliberativeCouncil.formerPresidentSeat;
+    const struggledThisYear =
+      res?.status === 'relegated' || severeDeficit || (res ? res.rank >= Math.ceil(total * 0.7) : false);
+    if (aiOppSeat && !aiOppSeat.isPlayer && struggledThisYear) {
+      delta -= aiOppSeat.posture === 'oposicao_ofensiva' ? 6 : 3;
+    }
+
     const approval = Math.max(8, Math.min(99, prev.approval + delta));
 
-    // Critérios de abertura de impeachment
+    // Critérios de abertura de impeachment (sensível à oposição no Conselho)
+    const boardFx = computeSchoolBoardEffects(school);
+    const oppImpeachBoost = aiOppSeat && !aiOppSeat.isPlayer && boardFx.impeachmentRiskDelta >= 0.14;
     const reasons: string[] = [];
     if (res?.status === 'relegated') reasons.push('rebaixamento na avenida');
     if (severeDeficit) reasons.push('grave déficit financeiro no caixa');
     if (approval <= 32) reasons.push(`aprovação crítica (${approval}%)`);
+    if (oppImpeachBoost && approval <= 44 && reasons.length === 0) {
+      reasons.push(`ofensiva da oposição institucional liderada por ${aiOppSeat!.personName}`);
+    }
 
     const impeachmentPending =
-      approval <= 32 || (res?.status === 'relegated' && approval <= 52) || (severeDeficit && approval <= 48);
+      approval <= 32 ||
+      (res?.status === 'relegated' && approval <= 52) ||
+      (severeDeficit && approval <= 48) ||
+      (Boolean(oppImpeachBoost) && approval <= 44 && struggledThisYear);
     const electionPending = state.year >= prev.termEndYear;
 
     const newsItems = [...state.news];
@@ -1739,22 +1879,46 @@ export function resolveSchoolElection(
   if (!prev || !state.playerSchoolId) return { nextState: state, event: null };
   const school = state.schools[state.playerSchoolId];
   if (!school) return { nextState: state, event: null };
+  const div = state.divisions[school.divisionId];
+  const divCount = Math.max(
+    4,
+    Object.values(state.schools).filter((s) => s.divisionId === school.divisionId).length
+  );
 
+  // Clone mutável da escola para resolver permanência de eventual ex-presidente anterior no Conselho
+  const workingSchool: School = structuredClone(school);
+  if (!workingSchool.internalBoard) {
+    workingSchool.internalBoard = buildInitialSchoolBoard(workingSchool, div, state.year);
+  }
+  const extraNews: MarketNewsItem[] = [];
+  const existingAiSeat = workingSchool.internalBoard.deliberativeCouncil.formerPresidentSeat;
+  if (existingAiSeat && !existingAiSeat.isPlayer) {
+    const permRes = resolveAiFormerPresidentCouncilPermanence(workingSchool, div, state.year, divCount);
+    if (permRes.news) extraNews.push(permRes.news);
+  }
+
+  // Saída voluntária sem concorrer: NÃO concede assento automático temporário no Conselho
   if (!runForReelection) {
     const event: PresidencyEvent = {
       year: state.year,
       type: 'term_ended',
       votesFor: 0,
       votesAgainst: 0,
-      summary: `Você encerrou seu mandato (${prev.termStartYear}–${prev.termEndYear}) na ${school.shortName} e está livre para assumir outra agremiação.`,
+      summary: `Você encerrou seu mandato (${prev.termStartYear}–${prev.termEndYear}) na ${school.shortName} sem disputar reeleição e está livre para assumir outra agremiação.`,
     };
     return {
       nextState: {
         ...state,
+        schools: {
+          ...state.schools,
+          [school.id]: workingSchool,
+        },
         presidency: {
           ...prev,
           electionPending: false,
           impeachmentPending: false,
+          councilOppositionMode: false,
+          councilElectionPending: false,
           canChangeSchool: true,
           lastEvent: event,
         },
@@ -1767,6 +1931,7 @@ export function resolveSchoolElection(
             headline: `Fim de mandato: presidente deixa a ${school.shortName}`,
             detail: `Após ciclo de ${prev.termStartYear} a ${prev.termEndYear}, a escola elegerá nova diretoria.`,
           },
+          ...extraNews,
           ...state.news,
         ].slice(0, 60),
       },
@@ -1775,76 +1940,438 @@ export function resolveSchoolElection(
   }
 
   // Simula 100 votos do colégio eleitoral da quadra (sócios + velha guarda + conselho)
+  // Considera desgaste reativo de eventual ex-presidente oposicionista que atuou durante o mandato
+  const boardFx = computeSchoolBoardEffects(school);
   const totalVoters = 100;
-  const baseShare = prev.approval / 100;
+  const baseShare = prev.approval / 100 - boardFx.reelectionOppositionDrag * 0.72;
   const swing = (Math.random() - 0.5) * 0.22;
   const votesFor = Math.max(5, Math.min(95, Math.round((baseShare + swing) * totalVoters)));
   const votesAgainst = totalVoters - votesFor;
   const won = votesFor > votesAgainst;
 
-  const event: PresidencyEvent = won
-    ? {
-        year: state.year,
-        type: 'election_won',
-        votesFor,
-        votesAgainst,
-        summary: `Reeleito na ${school.shortName} por ${votesFor}×${votesAgainst}! Novo mandato garantido até ${state.year + TERM_LENGTH_YEARS}.`,
-      }
-    : {
-        year: state.year,
-        type: 'election_lost',
-        votesFor,
-        votesAgainst,
-        summary: `Chapa de oposição vence na ${school.shortName} (${votesAgainst}×${votesFor}). Você deixou a presidência e só poderá concorrer novamente nesta escola em ${state.year + ELECTION_COOLDOWN_YEARS} (quarentena de 5 anos).`,
-      };
+  const formerName = workingSchool.presidentName?.trim() || 'Você';
+  const nextTermStart = state.year + 1;
+  const nextTermEnd = state.year + TERM_LENGTH_YEARS;
 
-  const nextPresidency: PresidencyState = won
-    ? {
-        ...prev,
-        termStartYear: state.year + 1,
-        termEndYear: state.year + TERM_LENGTH_YEARS,
-        reElections: prev.reElections + 1,
-        approval: Math.min(92, Math.max(62, prev.approval + 8)),
-        electionPending: false,
-        impeachmentPending: false,
-        impeachmentReason: undefined,
-        canChangeSchool: false,
-        lastEvent: event,
-      }
-    : {
-        ...prev,
-        electionPending: false,
-        impeachmentPending: false,
-        canChangeSchool: true,
-        lastEvent: event,
-      };
+  if (won) {
+    workingSchool.presidentTermStartYear = nextTermStart;
+    workingSchool.presidentTermEndYear = nextTermEnd;
+    const event: PresidencyEvent = {
+      year: state.year,
+      type: 'election_won',
+      votesFor,
+      votesAgainst,
+      summary: `Reeleito na ${school.shortName} por ${votesFor}×${votesAgainst}! Novo mandato garantido até ${nextTermEnd}.`,
+    };
+    const nextPresidency: PresidencyState = {
+      ...prev,
+      termStartYear: nextTermStart,
+      termEndYear: nextTermEnd,
+      reElections: prev.reElections + 1,
+      approval: Math.min(92, Math.max(62, prev.approval + 8)),
+      electionPending: false,
+      impeachmentPending: false,
+      impeachmentReason: undefined,
+      councilOppositionMode: false,
+      councilElectionPending: false,
+      canChangeSchool: false,
+      lastEvent: event,
+    };
 
-  const nextCooldowns = !won
-    ? recordElectionLossCooldown(state.electionCooldowns, {
-        schoolId: school.id,
-        schoolName: school.shortName,
-        personName: school.presidentName || 'Você',
-        isPlayer: true,
-        lostYear: state.year,
-        reason: 'reelection_lost',
-      })
-    : state.electionCooldowns;
+    return {
+      nextState: {
+        ...state,
+        schools: {
+          ...state.schools,
+          [school.id]: workingSchool,
+        },
+        presidency: nextPresidency,
+        news: [
+          {
+            id: `news_schoolelec_${state.year}_${school.id}_${Date.now()}`,
+            year: state.year,
+            city: school.city,
+            type: 'regulation' as const,
+            headline: `Eleição na ${school.shortName}: presidente é reeleito (${votesFor}×${votesAgainst})`,
+            detail: event.summary,
+          },
+          ...extraNews,
+          ...state.news,
+        ].slice(0, 60),
+      },
+      event,
+    };
+  }
+
+  // DERROTA ELEITORAL DO JOGADOR:
+  // 1) Novo presidente IA vence as urnas e assume o comando executivo da escola (próximo mandato).
+  // 2) O antigo mandatário (jogador) NÃO deixa a escola imediatamente: ganha assento automático e temporário
+  //    no Conselho Deliberativo (com direito a voz e voto), válido estritamente até a próxima eleição (nextTermEnd),
+  //    podendo atuar como fiscal/oposição institucional ou sair para outra escola quando quiser!
+  const newAiPresidentName = pickOpponentPresidentName(school.id, nextTermStart, formerName);
+  workingSchool.presidentName = newAiPresidentName;
+  workingSchool.presidentTermStartYear = nextTermStart;
+  workingSchool.presidentTermEndYear = nextTermEnd;
+
+  // Nova gestão eleita começa com base renovada antes do contrapeso do ex-presidente no Conselho
+  const freshSupport = 68;
+  workingSchool.internalBoard.deliberativeCouncil.governmentSupportPct = freshSupport;
+  workingSchool.internalBoard.deliberativeCouncil.stance = deriveCouncilStance(freshSupport);
+  workingSchool.internalBoard.lastReorgYear = nextTermStart;
+
+  const installed = installFormerPresidentCouncilSeat(workingSchool, div, {
+    formerPresidentName: formerName,
+    isPlayer: true,
+    previousTermStartYear: prev.termStartYear,
+    previousTermEndYear: prev.termEndYear,
+    electionLostYear: state.year,
+    expiresAtElectionYear: nextTermEnd,
+    voteSharePct: votesFor,
+  });
+  if (installed.news) extraNews.push(installed.news);
+
+  const event: PresidencyEvent = {
+    year: state.year,
+    type: 'election_lost',
+    votesFor,
+    votesAgainst,
+    summary: `Chapa de ${newAiPresidentName} vence na ${school.shortName} (${votesAgainst}×${votesFor}). Você ganhou assento automático temporário no Conselho Deliberativo (voz e voto) até a eleição de ${nextTermEnd} para atuar como fiscal e oposição institucional — ou pode assumir outra escola quando quiser.`,
+  };
+
+  const nextPresidency: PresidencyState = {
+    ...prev,
+    termStartYear: nextTermStart,
+    termEndYear: nextTermEnd,
+    electionPending: false,
+    impeachmentPending: false,
+    impeachmentReason: undefined,
+    canChangeSchool: true,
+    councilOppositionMode: true,
+    councilSeatStatus: 'temporary_automatic',
+    councilSeatExpiresYear: nextTermEnd,
+    councilElectionPending: false,
+    formerPresidentName: formerName,
+    lastEvent: event,
+  };
+
+  const nextCooldowns = recordElectionLossCooldown(state.electionCooldowns, {
+    schoolId: school.id,
+    schoolName: school.shortName,
+    personName: formerName,
+    isPlayer: true,
+    lostYear: state.year,
+    reason: 'reelection_lost',
+  });
+
+  const historyEntry: CharacterCareerEntry = {
+    id: `ch_elec_lost_seat_${state.year}_${school.id}_${Date.now()}`,
+    personName: formerName,
+    isPlayer: true,
+    year: state.year,
+    role: 'president',
+    schoolId: school.id,
+    schoolName: school.shortName,
+    divisionName: div?.shortName ?? school.divisionId,
+    city: school.city,
+    eventType: 'term_ended',
+    summary: `Derrotado nas urnas por ${newAiPresidentName} (${votesAgainst}×${votesFor}), assumiu assento automático temporário no Conselho Deliberativo (voz e voto até ${nextTermEnd}).`,
+  };
 
   return {
     nextState: {
       ...state,
+      schools: {
+        ...state.schools,
+        [school.id]: workingSchool,
+      },
       presidency: nextPresidency,
       electionCooldowns: nextCooldowns,
+      characterHistory: [historyEntry, ...(state.characterHistory ?? [])].slice(0, 120),
       news: [
         {
           id: `news_schoolelec_${state.year}_${school.id}_${Date.now()}`,
           year: state.year,
           city: school.city,
           type: 'regulation' as const,
-          headline: won
-            ? `Eleição na ${school.shortName}: presidente é reeleito (${votesFor}×${votesAgainst})`
-            : `Reviravolta na ${school.shortName}: oposição vence eleição (${votesAgainst}×${votesFor})`,
+          headline: `Reviravolta na ${school.shortName}: ${newAiPresidentName} vence eleição (${votesAgainst}×${votesFor})`,
           detail: event.summary,
+        },
+        ...extraNews,
+        ...state.news,
+      ].slice(0, 60),
+    },
+    event,
+  };
+}
+
+/**
+ * Resolve a condição de permanência na próxima eleição quando o jogador ocupa o assento
+ * de ex-presidente no Conselho Deliberativo:
+ * - Se não se candidatar ou não for eleito ao Conselho, perde o assento automaticamente.
+ * - Se vencer nas urnas do Conselho, converte-se em Conselheiro Efetivo por um novo ciclo.
+ */
+export function resolvePlayerCouncilElection(
+  state: GameState,
+  runForCouncil: boolean
+): { nextState: GameState; event: PresidencyEvent | null } {
+  const prev = state.presidency;
+  if (!prev || !state.playerSchoolId || !prev.councilOppositionMode) {
+    return { nextState: state, event: null };
+  }
+  const school = state.schools[state.playerSchoolId];
+  if (!school) return { nextState: state, event: null };
+  const div = state.divisions[school.divisionId];
+  const divCount = Math.max(
+    4,
+    Object.values(state.schools).filter((s) => s.divisionId === school.divisionId).length
+  );
+
+  const workingSchool: School = structuredClone(school);
+  if (!workingSchool.internalBoard) {
+    workingSchool.internalBoard = buildInitialSchoolBoard(workingSchool, div, state.year);
+  }
+  const board = workingSchool.internalBoard;
+  const co = board.deliberativeCouncil;
+  const seat = co.formerPresidentSeat;
+  const personName = seat?.personName || prev.formerPresidentName || 'Ex-Presidente';
+
+  if (!runForCouncil) {
+    co.formerPresidentSeat = null;
+    co.lastResolution = `${personName} não se candidatou ao Conselho na eleição de ${state.year} e perdeu automaticamente o assento temporário.`;
+    const outcomeSummary = `Você decidiu não se candidatar ao Conselho Deliberativo da ${school.shortName} em ${state.year} e perdeu o assento automaticamente.`;
+    co.seatHistory = [
+      {
+        personName,
+        isPlayer: true,
+        electionYear: state.year,
+        outcome: 'did_not_run' as const,
+        summary: outcomeSummary,
+      },
+      ...(co.seatHistory ?? []),
+    ].slice(0, 8);
+    board.chronicle = [`${state.year}: ${outcomeSummary}`, ...board.chronicle].slice(0, 10);
+    board.governanceHealth = computeBoardGovernanceHealth(board);
+
+    const event: PresidencyEvent = {
+      year: state.year,
+      type: 'council_seat_forfeited',
+      votesFor: 0,
+      votesAgainst: 0,
+      summary: `${outcomeSummary} Escolha uma nova agremiação para prosseguir sua carreira.`,
+    };
+
+    const historyEntry: CharacterCareerEntry = {
+      id: `ch_council_forfeit_${state.year}_${school.id}_${Date.now()}`,
+      personName,
+      isPlayer: true,
+      year: state.year,
+      role: 'president',
+      schoolId: school.id,
+      schoolName: school.shortName,
+      divisionName: div?.shortName ?? school.divisionId,
+      city: school.city,
+      eventType: 'term_ended',
+      summary: outcomeSummary,
+    };
+
+    return {
+      nextState: {
+        ...state,
+        schools: {
+          ...state.schools,
+          [school.id]: workingSchool,
+        },
+        presidency: {
+          ...prev,
+          councilOppositionMode: false,
+          councilSeatStatus: 'expired',
+          councilElectionPending: false,
+          canChangeSchool: true,
+          lastEvent: event,
+        },
+        characterHistory: [historyEntry, ...(state.characterHistory ?? [])].slice(0, 120),
+        news: [
+          {
+            id: `news_pl_council_forfeit_${state.year}_${school.id}_${Date.now()}`,
+            year: state.year,
+            city: school.city,
+            type: 'regulation' as const,
+            headline: `Fim de ciclo na ${school.shortName}: ${personName} deixa o Conselho Deliberativo`,
+            detail: outcomeSummary,
+          },
+          ...state.news,
+        ].slice(0, 60),
+      },
+      event,
+    };
+  }
+
+  const oddsPct = seat
+    ? computeFormerPresidentCouncilOdds(seat, workingSchool, divCount)
+    : 50;
+  const totalVoters = 100;
+  const swing = (Math.random() - 0.5) * 24;
+  const votesFor = Math.max(8, Math.min(94, Math.round(oddsPct + swing)));
+  const votesAgainst = totalVoters - votesFor;
+  const won = votesFor > votesAgainst;
+
+  if (won) {
+    const nextCouncilEnd = state.year + TERM_LENGTH_YEARS;
+    const upgradedSeat = seat
+      ? {
+          ...seat,
+          status: 'elected_councilor' as const,
+          expiresAtElectionYear: nextCouncilEnd,
+          councilElectionPending: false,
+          actionsUsedThisYear: [],
+          lastActionYear: undefined,
+          oppositionInfluence: Math.min(95, seat.oppositionInfluence + 6),
+          lastStatement: `Eleito(a) conselheiro(a) efetivo(a) em ${state.year} (${votesFor}×${votesAgainst}) para o ciclo até ${nextCouncilEnd}.`,
+        }
+      : null;
+    co.formerPresidentSeat = upgradedSeat;
+    co.electedFormerPresidents = [
+      {
+        personName,
+        isPlayer: true,
+        electedYear: state.year,
+        termEndYear: nextCouncilEnd,
+        influence: upgradedSeat?.oppositionInfluence ?? 70,
+        lastNote: `Venceu as urnas do Conselho Deliberativo em ${state.year} (${votesFor}×${votesAgainst}).`,
+      },
+      ...(co.electedFormerPresidents ?? []).filter((e) => !e.isPlayer),
+    ].slice(0, 3);
+    const outcomeSummary = `Você foi eleito(a) ao Conselho Deliberativo da ${school.shortName} (${votesFor}×${votesAgainst}) e manteve sua cadeira com voz e voto até ${nextCouncilEnd}!`;
+    co.lastResolution = `${personName} cumpriu a condição estatutária e conquistou mandato efetivo no Conselho (${state.year}–${nextCouncilEnd}).`;
+    co.seatHistory = [
+      {
+        personName,
+        isPlayer: true,
+        electionYear: state.year,
+        outcome: 'elected_to_council' as const,
+        summary: outcomeSummary,
+      },
+      ...(co.seatHistory ?? []),
+    ].slice(0, 8);
+    board.chronicle = [`${state.year}: ${outcomeSummary}`, ...board.chronicle].slice(0, 10);
+    board.governanceHealth = computeBoardGovernanceHealth(board);
+
+    const event: PresidencyEvent = {
+      year: state.year,
+      type: 'council_seat_won',
+      votesFor,
+      votesAgainst,
+      summary: outcomeSummary,
+    };
+    const historyEntry: CharacterCareerEntry = {
+      id: `ch_council_won_${state.year}_${school.id}_${Date.now()}`,
+      personName,
+      isPlayer: true,
+      year: state.year,
+      role: 'president',
+      schoolId: school.id,
+      schoolName: school.shortName,
+      divisionName: div?.shortName ?? school.divisionId,
+      city: school.city,
+      eventType: 'reelected',
+      summary: outcomeSummary,
+    };
+
+    return {
+      nextState: {
+        ...state,
+        schools: {
+          ...state.schools,
+          [school.id]: workingSchool,
+        },
+        presidency: {
+          ...prev,
+          councilOppositionMode: true,
+          councilSeatStatus: 'elected_councilor',
+          councilSeatExpiresYear: nextCouncilEnd,
+          councilElectionPending: false,
+          canChangeSchool: true,
+          lastEvent: event,
+        },
+        characterHistory: [historyEntry, ...(state.characterHistory ?? [])].slice(0, 120),
+        news: [
+          {
+            id: `news_pl_council_won_${state.year}_${school.id}_${Date.now()}`,
+            year: state.year,
+            city: school.city,
+            type: 'regulation' as const,
+            headline: `Urnas na ${school.shortName}: ex-presidente ${personName} conquista vaga efetiva no Conselho!`,
+            detail: outcomeSummary,
+          },
+          ...state.news,
+        ].slice(0, 60),
+      },
+      event,
+    };
+  }
+
+  // Não se elegeu ao Conselho -> perde o assento automaticamente!
+  co.formerPresidentSeat = null;
+  const outcomeSummary = `Você disputou a eleição do Conselho da ${school.shortName} (${votesFor}×${votesAgainst}), não alcançou votos suficientes e perdeu o assento temporário automaticamente.`;
+  co.lastResolution = `${personName} não foi eleito(a) ao Conselho em ${state.year} (${votesFor}×${votesAgainst}) e encerrou seu ciclo na cadeira temporária.`;
+  co.seatHistory = [
+    {
+      personName,
+      isPlayer: true,
+      electionYear: state.year,
+      outcome: 'not_reelected' as const,
+      summary: outcomeSummary,
+    },
+    ...(co.seatHistory ?? []),
+  ].slice(0, 8);
+  board.chronicle = [`${state.year}: ${outcomeSummary}`, ...board.chronicle].slice(0, 10);
+  board.governanceHealth = computeBoardGovernanceHealth(board);
+
+  const event: PresidencyEvent = {
+    year: state.year,
+    type: 'council_seat_lost',
+    votesFor,
+    votesAgainst,
+    summary: `${outcomeSummary} Escolha uma nova agremiação para continuar sua trajetória.`,
+  };
+  const historyEntry: CharacterCareerEntry = {
+    id: `ch_council_lost_${state.year}_${school.id}_${Date.now()}`,
+    personName,
+    isPlayer: true,
+    year: state.year,
+    role: 'president',
+    schoolId: school.id,
+    schoolName: school.shortName,
+    divisionName: div?.shortName ?? school.divisionId,
+    city: school.city,
+    eventType: 'term_ended',
+    summary: outcomeSummary,
+  };
+
+  return {
+    nextState: {
+      ...state,
+      schools: {
+        ...state.schools,
+        [school.id]: workingSchool,
+      },
+      presidency: {
+        ...prev,
+        councilOppositionMode: false,
+        councilSeatStatus: 'expired',
+        councilElectionPending: false,
+        canChangeSchool: true,
+        lastEvent: event,
+      },
+      characterHistory: [historyEntry, ...(state.characterHistory ?? [])].slice(0, 120),
+      news: [
+        {
+          id: `news_pl_council_lost_${state.year}_${school.id}_${Date.now()}`,
+          year: state.year,
+          city: school.city,
+          type: 'regulation' as const,
+          headline: `${personName} não se elege ao Conselho e deixa a política interna da ${school.shortName}`,
+          detail: outcomeSummary,
         },
         ...state.news,
       ].slice(0, 60),
@@ -1855,7 +2382,8 @@ export function resolveSchoolElection(
 
 /**
  * Executa a votação de **Impeachment** no Conselho Deliberativo da escola (30 conselheiros).
- * Maioria simples (ou 16+ votos pela cassação) afasta o presidente e libera troca de escola.
+ * Maioria simples (ou 18+ votos pela cassação) afasta o presidente e libera troca de escola.
+ * Nota: afastamento por impeachment ou renúncia NÃO concede assento automático temporário no Conselho.
  */
 export function resolveImpeachmentVote(
   state: GameState,
@@ -1872,7 +2400,7 @@ export function resolveImpeachmentVote(
       type: 'impeached',
       votesFor: 30,
       votesAgainst: 0,
-      summary: `Você renunciou durante o processo de impeachment na ${school.shortName} e está liberado para escolher outra escola.`,
+      summary: `Você renunciou durante o processo de impeachment na ${school.shortName} (sem direito ao assento temporário no Conselho) e está liberado para escolher outra escola.`,
     };
     return {
       nextState: {
@@ -1881,6 +2409,8 @@ export function resolveImpeachmentVote(
           ...prev,
           impeachmentPending: false,
           electionPending: false,
+          councilOppositionMode: false,
+          councilElectionPending: false,
           canChangeSchool: true,
           lastEvent: event,
         },
@@ -1900,8 +2430,12 @@ export function resolveImpeachmentVote(
     };
   }
 
+  const boardFx = computeSchoolBoardEffects(school);
   const totalBoard = 30;
-  const oustProb = Math.max(0.15, Math.min(0.92, (62 - prev.approval) / 55));
+  const oustProb = Math.max(
+    0.15,
+    Math.min(0.94, (62 - prev.approval) / 55 + boardFx.impeachmentRiskDelta * 0.55)
+  );
   let votesToOust = 0;
   for (let i = 0; i < totalBoard; i++) {
     if (Math.random() < oustProb) votesToOust += 1;
@@ -1915,7 +2449,7 @@ export function resolveImpeachmentVote(
         type: 'impeached',
         votesFor: votesToOust,
         votesAgainst: votesToKeep,
-        summary: `Impeachment aprovado (${votesToOust}×${votesToKeep}). Você foi afastado da ${school.shortName} e pode assumir outra escola.`,
+        summary: `Impeachment aprovado (${votesToOust}×${votesToKeep}). Você foi afastado da ${school.shortName} (impeachment não concede assento automático no Conselho) e pode assumir outra escola.`,
       }
     : {
         year: state.year,
@@ -1932,6 +2466,8 @@ export function resolveImpeachmentVote(
         ...prev,
         impeachmentPending: false,
         impeachmentReason: undefined,
+        councilOppositionMode: false,
+        councilElectionPending: false,
         approval: ousted ? prev.approval : Math.max(42, prev.approval + 12),
         canChangeSchool: ousted,
         lastEvent: event,

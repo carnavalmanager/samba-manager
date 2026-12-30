@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   FileText,
+  Gavel,
   Landmark,
   Scale,
   ShieldCheck,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import {
   ExecutiveDirectorProfile,
+  FormerPresidentOppositionActionType,
   GameState,
   GeneralSecretaryProfile,
   VicePresidentProfile,
@@ -25,12 +27,15 @@ import {
 import {
   COUNCIL_STANCE_LABELS,
   EXEC_PROFILE_LABELS,
+  MAX_OPPOSITION_ACTIONS_PER_SEASON,
+  OPPOSITION_POSTURE_LABELS,
   PlayerBoardActionType,
   SECRETARY_PROFILE_LABELS,
   VICE_PROFILE_LABELS,
   buildInitialSchoolBoard,
   computeSchoolBoardEffects,
   getPlayerBoardActionCost,
+  getPlayerCouncilOppositionAvailability,
 } from '../engine/schoolBoard';
 import { formatCurrency } from '../engine/scoring';
 
@@ -42,6 +47,10 @@ interface SchoolBoardPanelProps {
     schoolId: string,
     action: PlayerBoardActionType,
     preferredProfile?: string
+  ) => { ok: boolean; message: string };
+  onCouncilOppositionAction?: (
+    schoolId: string,
+    action: FormerPresidentOppositionActionType
   ) => { ok: boolean; message: string };
 }
 
@@ -86,6 +95,7 @@ export function SchoolBoardPanel({
   schoolId,
   readOnly = false,
   onBoardAction,
+  onCouncilOppositionAction,
 }: SchoolBoardPanelProps) {
   const school = state.schools[schoolId];
   const division = school ? state.divisions[school.divisionId] : undefined;
@@ -110,11 +120,97 @@ export function SchoolBoardPanel({
   const usedThisSeason =
     board.actionsUsedYear === state.year ? (board.actionsUsedOrganIds ?? []) : [];
 
-  const canAct = !readOnly && Boolean(onBoardAction) && state.phase === 'preparation';
+  const isCouncilOppositionHere = Boolean(
+    !state.directorMode &&
+      state.playerSchoolId === school.id &&
+      state.presidency?.councilOppositionMode
+  );
+  const executiveReadOnly = readOnly || isCouncilOppositionHere;
+  const canAct = !executiveReadOnly && Boolean(onBoardAction) && state.phase === 'preparation';
+
+  const formerSeat = board.deliberativeCouncil.formerPresidentSeat ?? null;
+  const electedFormerPresidents = board.deliberativeCouncil.electedFormerPresidents ?? [];
+  const canUseOppositionControls = Boolean(
+    isCouncilOppositionHere &&
+      formerSeat?.isPlayer &&
+      !state.presidency?.councilElectionPending &&
+      onCouncilOppositionAction
+  );
+  const oppositionAvail = canUseOppositionControls
+    ? getPlayerCouncilOppositionAvailability(state, school.id)
+    : null;
+  const oppositionActionsLeft = oppositionAvail?.actionsRemaining ?? 0;
+
+  const oppositionItems: {
+    action: FormerPresidentOppositionActionType;
+    label: string;
+    description: string;
+    available: boolean;
+    used: boolean;
+    disabledReason?: string;
+  }[] = oppositionAvail
+    ? [
+        {
+          action: 'floor_speech_oversight',
+          label: 'Pronunciamento na Tribuna (Voz)',
+          description: 'Cobra transparência, metas do barracão e equilíbrio de caixa na plenária.',
+          used: oppositionAvail.usedThisYear.includes('floor_speech_oversight'),
+          available:
+            oppositionAvail.canAct &&
+            !oppositionAvail.usedThisYear.includes('floor_speech_oversight'),
+        },
+        {
+          action: 'fiscal_vote_approve_caveats',
+          label: 'Votar Contas com Ressalvas (Voto)',
+          description: 'Eleva rigor fiscal e marca posição técnica sobre os gastos da gestão.',
+          used: oppositionAvail.usedThisYear.includes('fiscal_vote_approve_caveats'),
+          available:
+            oppositionAvail.canAct &&
+            !oppositionAvail.usedThisYear.includes('fiscal_vote_approve_caveats'),
+        },
+        {
+          action: 'fiscal_vote_reject_accounts',
+          label: 'Votar Contra as Contas e Abrir Auditoria',
+          description: 'Rejeita o balanço, abre auditoria formal e pressiona a base aliada.',
+          used: oppositionAvail.usedThisYear.includes('fiscal_vote_reject_accounts'),
+          available:
+            oppositionAvail.canAct &&
+            oppositionAvail.canRejectAccounts &&
+            !oppositionAvail.usedThisYear.includes('fiscal_vote_reject_accounts'),
+          disabledReason: oppositionAvail.rejectAccountsReason,
+        },
+        {
+          action: 'motion_impeachment_pressure',
+          label: 'Protocolar Moção de Impeachment',
+          description: 'Mobiliza a bancada opositora e eleva fortemente o risco de queda do presidente.',
+          used: oppositionAvail.usedThisYear.includes('motion_impeachment_pressure'),
+          available:
+            oppositionAvail.canAct &&
+            oppositionAvail.canMotionImpeachment &&
+            !oppositionAvail.usedThisYear.includes('motion_impeachment_pressure'),
+          disabledReason: oppositionAvail.motionImpeachmentReason,
+        },
+        {
+          action: 'build_council_base',
+          label: 'Articular Base para Eleição do Conselho',
+          description: 'Fortalece sua influência política e aumenta a chance de se eleger conselheiro.',
+          used: oppositionAvail.usedThisYear.includes('build_council_base'),
+          available:
+            oppositionAvail.canAct &&
+            !oppositionAvail.usedThisYear.includes('build_council_base'),
+        },
+      ]
+    : [];
 
   const triggerAction = (action: PlayerBoardActionType, preferredProfile?: string) => {
     if (!onBoardAction) return;
     const res = onBoardAction(school.id, action, preferredProfile);
+    setFeedback({ ok: res.ok, text: res.message });
+  };
+
+  const triggerOppositionAction = (action: FormerPresidentOppositionActionType) => {
+    if (!onCouncilOppositionAction) return;
+    const res = onCouncilOppositionAction(school.id, action);
     setFeedback({ ok: res.ok, text: res.message });
   };
 
@@ -292,7 +388,7 @@ export function SchoolBoardPanel({
             </div>
           </div>
 
-          {!readOnly && (
+          {!executiveReadOnly && (
             <div className="border-t border-white/6 pt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <select
                 value={viceChoice}
@@ -367,7 +463,7 @@ export function SchoolBoardPanel({
             </div>
           </div>
 
-          {!readOnly && (
+          {!executiveReadOnly && (
             <div className="border-t border-white/6 pt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <select
                 value={execChoice}
@@ -434,9 +530,130 @@ export function SchoolBoardPanel({
               <span className="font-semibold text-[#F2D675]">Última deliberação: </span>
               {board.deliberativeCouncil.lastResolution}
             </div>
+
+            {formerSeat && (() => {
+              const postureMeta = OPPOSITION_POSTURE_LABELS[formerSeat.posture];
+              const isTemporary = formerSeat.status === 'temporary_automatic';
+              return (
+                <div className="rounded-lg border border-amber-400/25 bg-[#0B0E14] p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
+                        <Gavel className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          {isTemporary
+                            ? 'Ex-Presidente · Assento Automático Temporário'
+                            : 'Ex-Presidente · Conselheiro Efetivo'}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-sm font-semibold text-[#F7F5F0]">
+                        {formerSeat.personName}
+                        {formerSeat.isPlayer && (
+                          <span className="ml-1.5 text-xs font-medium text-[#F2D675]">(Você)</span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[#98A0B3]">
+                        Voz e Voto · Válido até Eleição{' '}
+                        <span className="font-mono tabular-nums text-[#F1EFEA]">
+                          {formerSeat.expiresAtElectionYear}
+                        </span>
+                      </div>
+                    </div>
+                    <span className={`text-[11px] font-semibold ${postureMeta.colorClass}`}>
+                      {postureMeta.label}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 border-t border-white/[0.06] pt-2 text-[11px]">
+                    <div>
+                      <div className="text-[#7B849B]">Influência</div>
+                      <div className="font-mono font-semibold tabular-nums text-[#F1EFEA]">
+                        {formerSeat.oppositionInfluence}/100
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[#7B849B]">Auditorias</div>
+                      <div className="font-mono font-semibold tabular-nums text-[#F1EFEA]">
+                        {formerSeat.auditsTriggered}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[#7B849B]">Chance Conselho</div>
+                      <div className="font-mono font-semibold tabular-nums text-[#F2D675]">
+                        {formerSeat.councilReelectionOddsPct}%
+                      </div>
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] leading-relaxed text-[#C6CBD6]">
+                    {formerSeat.lastStatement}
+                  </p>
+
+                  {isTemporary && (
+                    <p className="text-[10px] leading-snug text-[#8A93A8]">
+                      Condição de permanência: se não se candidatar ou não for eleito ao Conselho em{' '}
+                      <span className="font-mono tabular-nums text-[#C6CBD6]">
+                        {formerSeat.expiresAtElectionYear}
+                      </span>
+                      , perde o assento automaticamente.
+                    </p>
+                  )}
+
+                  {canUseOppositionControls && (
+                    <div className="border-t border-white/[0.06] pt-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-[#F2D675]">
+                          Atuação no Conselho (Voz e Voto)
+                        </span>
+                        <span className="font-mono tabular-nums text-[#98A0B3]">
+                          {oppositionActionsLeft}/{MAX_OPPOSITION_ACTIONS_PER_SEASON} ações em{' '}
+                          {state.year}
+                        </span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {oppositionItems.map((item) => (
+                          <div
+                            key={item.action}
+                            className="flex flex-col gap-1.5 rounded-md border border-[#222836] bg-[#11141C] px-3 py-2 sm:flex-row sm:items-center sm:justify-between"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-[#F1EFEA]">
+                                {item.label}
+                              </div>
+                              <div className="text-[11px] text-[#8A93A8]">
+                                {item.disabledReason ?? item.description}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={!item.available}
+                              onClick={() => triggerOppositionAction(item.action)}
+                              className="shrink-0 rounded-md border border-[#D4AF37]/45 bg-[#D4AF37]/15 px-3 py-1.5 text-[11px] font-semibold text-[#F2D675] transition-colors hover:bg-[#D4AF37]/25 disabled:opacity-40 whitespace-nowrap cursor-pointer disabled:cursor-default"
+                            >
+                              {item.used ? 'Realizada' : 'Exercer'}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {electedFormerPresidents.length > 0 && (
+              <div className="border-t border-white/[0.06] pt-2.5 text-[11px] text-[#98A0B3]">
+                <span className="font-medium text-[#C6CBD6]">
+                  Ex-presidentes eleitos no Conselho:{' '}
+                </span>
+                {electedFormerPresidents
+                  .map((c) => `${c.personName} (até ${c.termEndYear})`)
+                  .join(' · ')}
+              </div>
+            )}
           </div>
 
-          {!readOnly && (
+          {!executiveReadOnly && (
             <div className="border-t border-white/6 pt-3 flex items-center justify-between gap-2">
               <span className="text-[11px] text-[#8A93A8] flex items-center gap-1.5">
                 <Users className="h-3.5 w-3.5" />
@@ -505,7 +722,7 @@ export function SchoolBoardPanel({
             </div>
           </div>
 
-          {!readOnly && (
+          {!executiveReadOnly && (
             <div className="border-t border-white/6 pt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <select
                 value={secChoice}
@@ -551,12 +768,13 @@ export function SchoolBoardPanel({
         </section>
       )}
 
-      {readOnly && (
+      {(readOnly || isCouncilOppositionHere) && (
         <div className="flex items-center gap-2 rounded-lg border border-[#252B3B] bg-[#0B0E14] px-3.5 py-2 text-[11px] text-[#98A0B3]">
           <Building className="h-3.5 w-3.5 text-[#D4AF37]" />
           <span>
-            Visualização institucional: reformas nos órgãos administrativos são exclusivas da
-            Presidência durante a fase de preparação.
+            {isCouncilOppositionHere
+              ? `Atuação no Conselho Deliberativo: a gestão executiva pertence ao presidente ${school.presidentName}; você exerce voz, voto e fiscalização pelo seu assento no Conselho.`
+              : 'Visualização institucional: reformas nos órgãos administrativos são exclusivas da Presidência durante a fase de preparação.'}
           </span>
         </div>
       )}

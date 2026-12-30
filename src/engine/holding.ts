@@ -158,6 +158,8 @@ export function computeHoldingEntryFee(school: School): number {
  * - Aumento composto de +15% a cada 3 anos (`HOLDING_PACT_STEP_YEARS`)
  * - Corrigido simultaneamente pelo índice de inflação acumulada (`getPriceIndex`).
  */
+const HOLDING_PACT_MAX_EFFECTIVE_CYCLES = 10;
+
 export function getStrengthenPactCostBreakdown(
   state: GameState,
   divisionBaseBudget: number
@@ -167,7 +169,10 @@ export function getStrengthenPactCostBreakdown(
     0,
     Math.floor((state.year - HOLDING_PACT_BASE_YEAR) / HOLDING_PACT_STEP_YEARS)
   );
-  const triennialMultiplier = Math.pow(1 + HOLDING_PACT_STEP_RATE, triennialCycles);
+  const effectiveCycles = Math.min(triennialCycles, HOLDING_PACT_MAX_EFFECTIVE_CYCLES);
+  const triennialMultiplier = Number(
+    Math.pow(1 + HOLDING_PACT_STEP_RATE, effectiveCycles).toFixed(4)
+  );
   const priceIndex = getPriceIndex(state);
   const cost = applyInflationToCost(baseCost * triennialMultiplier, priceIndex, 1000);
   const nextAdjustmentYear =

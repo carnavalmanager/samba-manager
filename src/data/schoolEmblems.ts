@@ -10,7 +10,7 @@
  * e o brasão heráldico SVG como fallback automático no componente SchoolCrest.
  */
 export const LOCAL_SCHOOL_EMBLEMS: Record<string, string> = {
-  // ========================= RIO DE JANEIRO (46 emblemas locais) =========================
+  // ========================= RIO DE JANEIRO (48 emblemas locais) =========================
   // Grupo Especial
   rj_viradouro: '/assets/aistudio/15-viradouro_295c1e49.png',
   rj_beija_flor: '/assets/aistudio/05-beijaflor_022da161.png',
@@ -26,6 +26,7 @@ export const LOCAL_SCHOOL_EMBLEMS: Record<string, string> = {
   rj_uniao_marica: '/assets/aistudio/47-marica_4ed112de.png',
 
   // Série Ouro
+  rj_niteroi: '/assets/aistudio/images__1__58ab7260.jpeg',
   rj_upm: '/assets/aistudio/14-padremiguel_07da38f3.png',
   rj_imperio_serrano: '/assets/aistudio/16-imperioserrano_6c9eba09.png',
   rj_estacio: '/assets/aistudio/12-estacio_5e2365ff.png',
@@ -37,6 +38,7 @@ export const LOCAL_SCHOOL_EMBLEMS: Record<string, string> = {
   rj_arranco: '/assets/aistudio/41-arranco_f1f01c2c.png',
   rj_em_cima_hora: '/assets/aistudio/30-emcimadahora_15b9fc7a.png',
   rj_unidos_bangu: '/assets/aistudio/32-unidosdebangu_75b3c7a8.png',
+  rj_parque_acari: '/assets/aistudio/logo358_c1bd21d9.jpg',
   rj_botafogo_sc: '/assets/aistudio/147-botafogosamba_df87842a.png',
   rj_tradicao: '/assets/aistudio/28-tradicao_e6236ba3.png',
 
@@ -46,7 +48,7 @@ export const LOCAL_SCHOOL_EMBLEMS: Record<string, string> = {
   rj_renascer: '/assets/aistudio/20-renascer_903ac351.png',
   rj_santa_cruz: '/assets/aistudio/24-santacruz_7f4603a8.png',
   rj_cubango: '/assets/aistudio/18-cubango_5c6cdd3a.png',
-  rj_alegria_zs: '/assets/aistudio/22-alegriadazonasul_d0a3469e.png',
+  rj_alegria_zs: '/assets/aistudio/images_c05aa10e.png',
   rj_lins_imperial: '/assets/aistudio/49-linsimperial_9c19e349.png',
   rj_sereno: '/assets/aistudio/48-sereno_729139b8.png',
   rj_rocinha: '/assets/aistudio/25-rocinha_16fa07dc.png',
@@ -115,6 +117,7 @@ export const LOCAL_SCHOOL_EMBLEMS: Record<string, string> = {
   sp_uirapuru: '/assets/aistudio/102-uirapuru_da_mooca_a1727f29.png',
   sp_cidade_lider: '/assets/aistudio/100primeiradalider_84f57d36.png',
   sp_amizade_zl: '/assets/aistudio/105-amizade_da_z.leste_fe330914.png',
+  sp_imperatriz_pauliceia: '/assets/aistudio/images__2__e931b023.jpeg',
   sp_brinco_marquesa: '/assets/aistudio/94brinco-150x150_f3782c01.png',
 
   // UESP — Especial de Bairros & Acessos de Bairros
@@ -123,19 +126,24 @@ export const LOCAL_SCHOOL_EMBLEMS: Record<string, string> = {
   sp_sapopemba: '/assets/aistudio/96-combinados-150x150_1762fa24.png',
   sp_santa_barbara: '/assets/aistudio/100-stabarbara_059e151d.png',
   sp_lavapes: '/assets/aistudio/141-lavapes_4b4768b6.png',
+  sp_raizes_samba: '/assets/aistudio/raizes_do_samba_5fffed63.png',
   sp_uniao_imperial: '/assets/aistudio/99-imperial_df731367.png',
   sp_sao_jorge: '/assets/aistudio/92-academicosdesaojorge_4a203ed0.png',
   sp_flor_dalila: '/assets/aistudio/97-flordeviladalila_619c3aa1.png',
   sp_prova_fogo: '/assets/aistudio/101-provade_fogo_673037eb.png',
   sp_imperio_lapeano: '/assets/aistudio/107imperiolapeano_a9ff0a84.png',
+  sp_so_vou: '/assets/aistudio/images__5__d0e53c25.jpeg',
   sp_unidos_sao_lucas: '/assets/aistudio/101-saolucas_e0aed218.png',
   sp_tradicao_albertinense: '/assets/aistudio/102-tradicaoalbertinense_391aa961.png',
   sp_uniao_ind_zs: '/assets/aistudio/104-uniaoindzonasul-150x150_8b2df6ca.png',
   sp_boemios_vila: '/assets/aistudio/93-boemiosdavila_1100a410.png',
   sp_flor_de_liz: '/assets/aistudio/98-Flor_de_Liz_fbff2d58.png',
   sp_vale_encantado: '/assets/aistudio/106valeencantado_244b3aaf.png',
+  sp_primeira_aclimacao: '/assets/aistudio/images__3__c791414c.jpeg',
   sp_uniao_vila_albertina: '/assets/aistudio/103-uniaodevilaalbertina_0849fbde.png',
   sp_imperatriz_sul: '/assets/aistudio/98-imperatrizdasul_a764021d.png',
+  sp_paulistano_gloria: '/assets/aistudio/images__4__59b92a8f.jpeg',
+  sp_leoes_zona_oeste: '/assets/aistudio/images__6__2f4aa0f4.jpeg',
 };
 
 export function getLocalSchoolEmblemUrl(schoolId: string): string | null {
@@ -189,7 +197,7 @@ export const WIKIPEDIA_EMBLEM_PAGES: Record<string, string> = {
   rj_renascer: 'Renascer_de_Jacarepaguá',
   rj_santa_cruz: 'Acadêmicos_de_Santa_Cruz',
   rj_cubango: 'Acadêmicos_do_Cubango',
-  rj_alegria_zs: 'Alegria_da_Zona_Sul',
+  rj_alegria_zs: 'Alegria_de_Copacabana',
   rj_lins_imperial: 'Lins_Imperial',
   rj_sereno: 'Sereno_de_Campo_Grande',
   rj_rocinha: 'Acadêmicos_da_Rocinha',
@@ -307,6 +315,19 @@ export const WIKIPEDIA_EMBLEM_PAGES: Record<string, string> = {
   sp_iracema: 'Iracema_Meu_Grande_Amor',
   sp_saudosa_maloca: 'Saudosa_Maloca_(escola_de_samba)',
   sp_em_cima_hora_sp: 'Em_Cima_da_Hora_Paulistana',
+  sp_unidos_vila_laura: 'Unidos_de_Vila_Laura',
+  sp_primeira_aclimacao: 'Primeira_da_Aclimação',
+  sp_malungos: 'Malungos_Independente',
+  sp_imperio_vila_nova: 'Império_do_Samba_da_Vila_Nova',
+  sp_os_bambas: 'Os_Bambas',
+  sp_cacique_parque: 'Cacique_do_Parque',
+  sp_estacao_luz: 'Estação_Luz',
+  sp_unidos_vila_carrao: 'Unidos_de_Vila_Carrão',
+  sp_academicos_jaragua: 'Acadêmicos_do_Jaraguá',
+  sp_paulistano_gloria: 'Paulistanos_da_Glória',
+  sp_unidos_vila_prudente: 'Unidos_de_Vila_Prudente',
+  sp_mocidade_amazonense: 'Mocidade_Amazonense',
+  sp_leoes_zona_oeste: 'Leões_da_Zona_Oeste',
 };
 
 const STORAGE_KEY = 'apoteose_wiki_emblem_cache_v3';

@@ -33,6 +33,7 @@ import {
   evaluateSchoolWeightForHolding,
   getDivisionHoldingMemberIds,
 } from './holding';
+import { getAltaCupulaProtectedSchoolIds } from './altaCupula';
 import { formatCurrency, formatTenths, rankDivisionResults } from './scoring';
 import { syncCarnavalescosHistoryForDivision } from './carnavalescoHistory';
 
@@ -1613,7 +1614,10 @@ export function voteLeagueAppealPlenary(
           description: `Plenária anulou penalidade anterior (+${formatTenths(restored)} pts devolvidos).`,
           penaltyTenths: 0,
         });
-        const holdingProtected = getDivisionHoldingMemberIds(state, div.id);
+        const holdingProtected = new Set<string>([
+          ...getDivisionHoldingMemberIds(state, div.id),
+          ...getAltaCupulaProtectedSchoolIds(state, div.id),
+        ]);
         workingResults = rankDivisionResults(
           workingResults,
           div.regulation,
@@ -1641,7 +1645,10 @@ export function voteLeagueAppealPlenary(
           description: 'Plenária concedeu +0,2 pt por falha externa na passarela.',
           penaltyTenths: 0,
         });
-        const holdingProtected = getDivisionHoldingMemberIds(state, div.id);
+        const holdingProtected = new Set<string>([
+          ...getDivisionHoldingMemberIds(state, div.id),
+          ...getAltaCupulaProtectedSchoolIds(state, div.id),
+        ]);
         workingResults = rankDivisionResults(
           workingResults,
           div.regulation,
@@ -1665,7 +1672,10 @@ export function voteLeagueAppealPlenary(
           description: `Denúncia da ${appellant.shortName} aprovada (-0,2 pt).`,
           penaltyTenths: -2,
         });
-        const holdingProtected = getDivisionHoldingMemberIds(state, div.id);
+        const holdingProtected = new Set<string>([
+          ...getDivisionHoldingMemberIds(state, div.id),
+          ...getAltaCupulaProtectedSchoolIds(state, div.id),
+        ]);
         workingResults = rankDivisionResults(
           workingResults,
           div.regulation,

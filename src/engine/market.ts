@@ -1559,7 +1559,22 @@ export function runOffseasonMarketAI(
 } {
   const updatedPros: Record<string, Professional> = {};
   for (const [id, p] of Object.entries(professionals)) {
-    updatedPros[id] = { ...p, age: p.age + 1, competingInterestCount: 0 };
+    const isPlayerAvatar =
+      (protectedProId && id === protectedProId) || id === 'pro_player_carnavalesco';
+    const nextAge = p.age + 1;
+    // Renovação geracional natural para jogo infinito: aposenta profissionais da IA muito idosos
+    // (nunca aposenta o personagem do jogador), deixando espaço para as novas safras de talentos.
+    if (!isPlayerAvatar) {
+      if (!p.schoolId && nextAge >= 76) {
+        continue;
+      }
+      if (p.schoolId && p.schoolId !== playerSchoolId) {
+        if (nextAge >= 88 || (nextAge >= 82 && Math.random() < 0.42)) {
+          continue;
+        }
+      }
+    }
+    updatedPros[id] = { ...p, age: nextAge, competingInterestCount: 0 };
   }
   const protectedCarnSchoolId =
     protectedSchoolId ??
@@ -3095,6 +3110,7 @@ export function runMidSeasonMarketPressureAI(state: GameState): GameState {
     .slice(0, 12);
 
   let midAiMoves = 0;
+  const movedProIdsThisWindow = new Set<string>();
   for (const buyer of activeBuyers) {
     if (midAiMoves >= 5) break;
     if (Math.random() > 0.55) continue;
@@ -3129,6 +3145,7 @@ export function runMidSeasonMarketPressureAI(state: GameState): GameState {
       const target = Object.values(nextPros)
         .filter((p) => {
           if (!p.schoolId || p.schoolId === buyer.id || p.schoolId === playerSchoolId) return false;
+          if (movedProIdsThisWindow.has(p.id)) return false;
           if (p.id === protectedProId || p.id === 'pro_player_carnavalesco' || p.role !== need.role) return false;
           // REGRA CONTRATUAL: carnavalesco contratado só pode sair após o fim da apuração ou término contratual
           if (p.role === 'carnavalesco' && p.contractYears > 0) return false;
@@ -3169,6 +3186,7 @@ export function runMidSeasonMarketPressureAI(state: GameState): GameState {
         if (accepted && buyer.budget >= quote.buyoutFee * 0.5) {
           if (need.curr) {
             nextPros[need.curr.id] = { ...need.curr, schoolId: null, contractYears: 0 };
+            movedProIdsThisWindow.add(need.curr.id);
           }
           nextPros[target.id] = {
             ...target,
@@ -3177,12 +3195,13 @@ export function runMidSeasonMarketPressureAI(state: GameState): GameState {
             contractYears: 2,
             lastDecisionSummary: `Aceitou proposta na janela de ${buyer.shortName} deixando a ${seller.shortName}.`,
           };
+          movedProIdsThisWindow.add(target.id);
           nextSchools[buyer.id] = { ...buyer, budget: buyer.budget - quote.buyoutFee };
           nextSchools[seller.id] = { ...seller, budget: seller.budget + quote.buyoutFee };
           midAiMoves++;
           addedChanges.push(
             {
-              id: `chg_mid_poach_out_${state.year}_${state.week}_${seller.id}_${target.id}`,
+              id: `chg_mid_poach_out_${state.year}_${state.week}_${seller.id}_${buyer.id}_${target.id}_${midAiMoves}`,
               year: state.year,
               city: seller.city,
               divisionId: seller.divisionId,
@@ -3195,7 +3214,7 @@ export function runMidSeasonMarketPressureAI(state: GameState): GameState {
               summary: `${STAFF_ROLE_LABELS[target.role]}: ${target.name} deixou a ${seller.shortName} após proposta da ${buyer.shortName}.`,
             },
             {
-              id: `chg_mid_poach_in_${state.year}_${state.week}_${buyer.id}_${target.id}`,
+              id: `chg_mid_poach_in_${state.year}_${state.week}_${buyer.id}_${seller.id}_${target.id}_${midAiMoves}`,
               year: state.year,
               city: buyer.city,
               divisionId: buyer.divisionId,
@@ -3213,7 +3232,7 @@ export function runMidSeasonMarketPressureAI(state: GameState): GameState {
           );
           if (buyerDiv.tier <= 2 || sellerDiv.tier > buyerDiv.tier) {
             addedNews.push({
-              id: `news_mid_ai_poach_${state.year}_${state.week}_${target.id}`,
+              id: `news_mid_ai_poach_${state.year}_${state.week}_${buyer.id}_${target.id}_${midAiMoves}`,
               year: state.year,
               city: buyer.city,
               type: 'signing',
@@ -3235,7 +3254,7 @@ export function runMidSeasonMarketPressureAI(state: GameState): GameState {
           if (buyerDiv.tier <= 2 && addedNews.length < 3) {
             const topReason = quote.factors.find((f) => f.impact === 'negative')?.label ?? 'situação da escola';
             addedNews.push({
-              id: `news_mid_ai_ref_${state.year}_${state.week}_${target.id}`,
+              id: `news_mid_ai_ref_${state.year}_${state.week}_${buyer.id}_${target.id}_${midAiMoves}`,
               year: state.year,
               city: seller.city,
               type: 'signing',
@@ -3251,6 +3270,7 @@ export function runMidSeasonMarketPressureAI(state: GameState): GameState {
         .filter(
           (p) =>
             !p.schoolId &&
+            !movedProIdsThisWindow.has(p.id) &&
             p.id !== protectedProId &&
             p.id !== 'pro_player_carnavalesco' &&
             p.role === need.role &&
@@ -3275,6 +3295,7 @@ export function runMidSeasonMarketPressureAI(state: GameState): GameState {
         if (Math.random() * 100 <= quote.acceptanceChance && quote.demandedSalary <= buyerDiv.baseBudget * 0.22) {
           if (need.curr) {
             nextPros[need.curr.id] = { ...need.curr, schoolId: null, contractYears: 0 };
+            movedProIdsThisWindow.add(need.curr.id);
           }
           nextPros[fa.id] = {
             ...fa,
@@ -3283,9 +3304,10 @@ export function runMidSeasonMarketPressureAI(state: GameState): GameState {
             contractYears: 2,
             lastDecisionSummary: `Reforço contratado pela ${buyer.shortName} durante a janela.`,
           };
+          movedProIdsThisWindow.add(fa.id);
           midAiMoves++;
           addedChanges.push({
-            id: `chg_mid_fa_in_${state.year}_${state.week}_${buyer.id}_${fa.id}`,
+            id: `chg_mid_fa_in_${state.year}_${state.week}_${buyer.id}_${fa.id}_${midAiMoves}`,
             year: state.year,
             city: buyer.city,
             divisionId: buyer.divisionId,
@@ -3302,7 +3324,7 @@ export function runMidSeasonMarketPressureAI(state: GameState): GameState {
           });
           if (buyerDiv.tier <= 2 && addedNews.length < 3) {
             addedNews.push({
-              id: `news_mid_ai_fa_${state.year}_${state.week}_${fa.id}`,
+              id: `news_mid_ai_fa_${state.year}_${state.week}_${buyer.id}_${fa.id}_${midAiMoves}`,
               year: state.year,
               city: buyer.city,
               type: 'signing',

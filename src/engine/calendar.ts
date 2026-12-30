@@ -288,7 +288,12 @@ export function getMonthBlockingReasons(state: GameState): Array<{
   reason: string;
   target: 'market' | 'enredo' | 'samba' | 'barracao';
 }> {
-  if (state.phase !== 'preparation' || state.directorMode || !state.playerSchoolId) {
+  if (
+    state.phase !== 'preparation' ||
+    state.directorMode ||
+    !state.playerSchoolId ||
+    state.presidency?.councilOppositionMode
+  ) {
     return [];
   }
   const school = state.schools[state.playerSchoolId];

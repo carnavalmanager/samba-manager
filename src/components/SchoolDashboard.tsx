@@ -33,6 +33,7 @@ import {
   ENREDO_CATEGORY_LABELS,
   EnredoCategory,
   EnredoOption,
+  FormerPresidentOppositionActionType,
   GameState,
   STAFF_ROLE_LABELS,
   SambaCandidate,
@@ -61,13 +62,19 @@ import {
   canCarnavalescoLeaveSchool,
   generateCarnavalescoExternalOffers,
   getEffectivePlayerRole,
+  isPlayerExecutivePresident,
+  isPlayerInCouncilOpposition,
 } from '../engine/career';
 import { formatQuesitoAvg } from '../engine/carnavalescoHistory';
 import { getSchoolPresidentName } from '../engine/council';
 import { evaluateParadeSlotProfile } from '../engine/paradeOrder';
 import { getSchoolPayroll } from '../engine/market';
 import { formatCurrency, formatCurrencyFull } from '../engine/scoring';
-import { PlayerBoardActionType } from '../engine/schoolBoard';
+import {
+  MAX_OPPOSITION_ACTIONS_PER_SEASON,
+  OPPOSITION_POSTURE_LABELS,
+  PlayerBoardActionType,
+} from '../engine/schoolBoard';
 import {
   YOUTUBE_TREND_META,
   formatYoutubeViews,
@@ -126,6 +133,11 @@ interface SchoolDashboardProps {
     action: PlayerBoardActionType,
     preferredProfile?: string
   ) => { ok: boolean; message: string };
+  onCouncilOppositionAction?: (
+    schoolId: string,
+    action: FormerPresidentOppositionActionType
+  ) => { ok: boolean; message: string };
+  onResolveCouncilElection?: (runForCouncil: boolean) => void;
 }
 
 export function SchoolDashboard({
@@ -161,6 +173,8 @@ export function SchoolDashboard({
   onUpdateBarracaoPlan,
   onInspectCarnavalesco,
   onBoardAction,
+  onCouncilOppositionAction,
+  onResolveCouncilElection,
 }: SchoolDashboardProps) {
   const school = state.schools[schoolId];
   const division = state.divisions[school.divisionId];
@@ -169,10 +183,23 @@ export function SchoolDashboard({
 
   const effectiveRole = getEffectivePlayerRole(state);
   const isPresident = effectiveRole === 'president';
+  const isCouncilOpposition = isPlayerInCouncilOpposition(state);
+  const isExecutivePresident = isPlayerExecutivePresident(state);
   const isCarnavalesco = effectiveRole === 'carnavalesco';
   const presidency = isPresident ? state.presidency : null;
   const career = isCarnavalesco ? state.carnavalescoCareer : null;
   const presidentName = getSchoolPresidentName(school);
+  const formerSeat = school.internalBoard?.deliberativeCouncil.formerPresidentSeat ?? null;
+  const councilOppositionActionsLeft =
+    formerSeat && formerSeat.isPlayer
+      ? Math.max(
+          0,
+          MAX_OPPOSITION_ACTIONS_PER_SEASON -
+            (formerSeat.lastActionYear === state.year
+              ? (formerSeat.actionsUsedThisYear?.length ?? 0)
+              : 0)
+        )
+      : 0;
 
   const carnavalescoOfferBundle = useMemo(() => {
     if (!isCarnavalesco || !career) {
@@ -301,11 +328,16 @@ export function SchoolDashboard({
   const monthIdx = getMonthIndex(state);
   const currentMonth = getCurrentMonthInfo(state);
 
-  const canEditEnredo = !isLocked && currentMonth.windows.enredo;
+  const canEditEnredo = !isLocked && !isCouncilOpposition && currentMonth.windows.enredo;
   const canEditSamba =
-    !isLocked && !isCarnavalesco && currentMonth.windows.samba && Boolean(prep.enredo);
-  const canEditBarracao = !isLocked && !isPresident && currentMonth.windows.barracao;
-  const canRunEnsaios = !isLocked && currentMonth.windows.ensaios;
+    !isLocked &&
+    !isCarnavalesco &&
+    !isCouncilOpposition &&
+    currentMonth.windows.samba &&
+    Boolean(prep.enredo);
+  const canEditBarracao =
+    !isLocked && !isPresident && !isCouncilOpposition && currentMonth.windows.barracao;
+  const canRunEnsaios = !isLocked && !isCouncilOpposition && currentMonth.windows.ensaios;
 
   // Custos escalonados pela divisão e reajustados pela inflação flutuante
   const priceIndex = getPriceIndex(state);
@@ -404,7 +436,8 @@ export function SchoolDashboard({
   const hasAttentionItems =
     Boolean(isPresident && presidency?.impeachmentPending) ||
     Boolean(isPresident && !presidency?.impeachmentPending && presidency?.electionPending) ||
-    Boolean(isPresident && presidency?.canChangeSchool) ||
+    Boolean(isCouncilOpposition) ||
+    Boolean(isPresident && presidency?.canChangeSchool && !isCouncilOpposition) ||
     Boolean(activeCrisis) ||
     showCaixinhaPending ||
     Boolean(pendingRegProposal) ||
@@ -462,6 +495,19 @@ export function SchoolDashboard({
                       {' '}·{' '}
                       <span className="text-[#D4AF37]">
                         Carnavalesco(a): {career.name} (OVR {career.overall})
+                      </span>{' '}
+                      · Pres.: {presidentName}
+                    </>
+                  )}
+                  {isCouncilOpposition && (
+                    <>
+                      {' '}·{' '}
+                      <span className="text-amber-300">
+                        Conselheiro de Oposição (até{' '}
+                        {presidency?.councilSeatExpiresYear ??
+                          formerSeat?.expiresAtElectionYear ??
+                          state.year + 3}
+                        )
                       </span>{' '}
                       · Pres.: {presidentName}
                     </>
@@ -679,7 +725,86 @@ export function SchoolDashboard({
             </div>
           )}
 
-          {isPresident && presidency?.canChangeSchool && (
+          {isCouncilOpposition && presidency?.councilElectionPending && (
+            <div className="flex flex-col gap-3 bg-amber-500/[0.08] px-5 py-3.5 lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex items-start gap-2.5">
+                <Vote className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                <div>
+                  <span className="font-semibold text-amber-200">
+                    Eleição do Conselho Deliberativo ({state.year}) — Condição de Permanência:
+                  </span>{' '}
+                  <span className="text-[#E6E3DC]">
+                    Seu assento automático expira nesta eleição. Se não concorrer ou não for
+                    eleito(a) ao Conselho, você perde a cadeira automaticamente · Chance estimada:{' '}
+                    <strong className="font-mono tabular-nums text-[#F2D675]">
+                      {formerSeat?.councilReelectionOddsPct ?? 55}%
+                    </strong>
+                    .
+                  </span>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onResolveCouncilElection?.(true)}
+                  className="rounded-md bg-[#D4AF37] px-3 py-1.5 text-[11px] font-semibold text-[#090B10] hover:bg-[#E4C252] whitespace-nowrap cursor-pointer"
+                >
+                  Candidatar-se ao Conselho
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onResolveCouncilElection?.(false)}
+                  className="rounded-md border border-amber-400/40 bg-[#10131B] px-3 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-[#1B2030] whitespace-nowrap cursor-pointer"
+                >
+                  Não Concorrer (Perder Assento)
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isCouncilOpposition && !presidency?.councilElectionPending && (
+            <div className="flex flex-col gap-3 bg-[#D4AF37]/[0.06] px-5 py-3.5 lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex items-start gap-2.5">
+                <Landmark className="mt-0.5 h-4 w-4 shrink-0 text-[#F2D675]" />
+                <div className="text-[#E6E3DC]">
+                  <span className="font-semibold text-[#F2D675]">
+                    {presidency?.councilSeatStatus === 'elected_councilor'
+                      ? 'Conselheiro Efetivo no Conselho Deliberativo'
+                      : 'Oposição Institucional no Conselho Deliberativo'}
+                    {' '}
+                    (até Eleição{' '}
+                    <span className="font-mono tabular-nums">
+                      {presidency?.councilSeatExpiresYear ??
+                        formerSeat?.expiresAtElectionYear ??
+                        state.year + 3}
+                    </span>
+                    ):
+                  </span>{' '}
+                  Presidência atual com <strong>{presidentName}</strong>. Você mantém voz e voto na
+                  fiscalização ({councilOppositionActionsLeft}/{MAX_OPPOSITION_ACTIONS_PER_SEASON}{' '}
+                  ações em {state.year}) e pode assumir outra escola quando quiser.
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setSubTab('diretoria')}
+                  className="rounded-md bg-[#D4AF37] px-3 py-1.5 text-[11px] font-semibold text-[#090B10] hover:bg-[#E4C252] whitespace-nowrap cursor-pointer"
+                >
+                  Atuar no Conselho
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenSchoolSelect?.()}
+                  className="rounded-md border border-[#D4AF37]/40 bg-[#10131B] px-3 py-1.5 text-[11px] font-medium text-[#F2D675] hover:bg-[#1B2030] whitespace-nowrap cursor-pointer"
+                >
+                  Escolher Nova Escola
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isPresident && presidency?.canChangeSchool && !isCouncilOpposition && (
             <div className="flex flex-col gap-3 bg-[#D4AF37]/[0.07] px-5 py-3.5 lg:flex-row lg:items-center lg:justify-between">
               <div className="text-[#E6E3DC]">
                 <span className="font-semibold text-[#F2D675]">
@@ -800,7 +925,7 @@ export function SchoolDashboard({
               <div className="flex items-center gap-2 shrink-0">
                 {caixinhaObligation &&
                   caixinhaObligation.status !== 'paid' &&
-                  isPresident &&
+                  isExecutivePresident &&
                   state.phase === 'preparation' &&
                   onPayCaixinha && (
                     <button
@@ -996,7 +1121,7 @@ export function SchoolDashboard({
         <SchoolQuadraPanel
           state={state}
           schoolId={school.id}
-          readOnly={isCarnavalesco || isLocked}
+          readOnly={isCarnavalesco || isCouncilOpposition || isLocked}
           onUpgradeInfra={onUpgradeInfra}
           onGoToFinance={!isCarnavalesco ? () => setSubTab('finance') : undefined}
         />
@@ -1008,7 +1133,8 @@ export function SchoolDashboard({
           state={state}
           schoolId={school.id}
           readOnly={isCarnavalesco || isLocked}
-          onBoardAction={onBoardAction}
+          onBoardAction={isCouncilOpposition ? undefined : onBoardAction}
+          onCouncilOppositionAction={onCouncilOppositionAction}
         />
       )}
 
@@ -1210,7 +1336,80 @@ export function SchoolDashboard({
 
           {/* Coluna 3: Mandato / Carreira, Ordem de Desfile e Boletim de Notícias */}
           <div className="space-y-6">
-            {isPresident && presidency && (
+            {isCouncilOpposition && presidency && (
+              <div className="rounded-xl border border-amber-400/30 bg-[#11141C] p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="inline-flex items-center gap-2 text-sm font-semibold text-[#F1EFEA]">
+                    <Landmark className="h-4 w-4 text-amber-300" />
+                    Assento no Conselho
+                  </h2>
+                  <span className="font-mono text-xs tabular-nums text-amber-300">
+                    até {presidency.councilSeatExpiresYear ?? formerSeat?.expiresAtElectionYear ?? state.year + 3}
+                  </span>
+                </div>
+
+                <div className="text-xs text-[#98A0B3]">
+                  Presidente atual: <strong className="text-[#F1EFEA]">{presidentName}</strong>
+                  {' · '}
+                  <span className="text-amber-300">
+                    {presidency.councilSeatStatus === 'elected_councilor'
+                      ? 'Conselheiro Efetivo'
+                      : 'Assento Temporário'}
+                  </span>
+                </div>
+
+                {formerSeat && (
+                  <>
+                    <div>
+                      <div className="flex justify-between text-xs">
+                        <span className="text-[#98A0B3]">Influência na Oposição</span>
+                        <span className="font-mono font-semibold tabular-nums text-[#F2D675]">
+                          {formerSeat.oppositionInfluence}/100
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-[#1C2130]">
+                        <div
+                          className="h-full bg-amber-400 transition-all"
+                          style={{ width: `${formerSeat.oppositionInfluence}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between border-t border-white/6 pt-2.5 text-xs text-[#98A0B3]">
+                      <span>Postura: {OPPOSITION_POSTURE_LABELS[formerSeat.posture].label}</span>
+                      <span className="font-mono tabular-nums text-[#F2D675]">
+                        Reeleição {formerSeat.councilReelectionOddsPct}%
+                      </span>
+                    </div>
+                  </>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('diretoria')}
+                    className="flex-1 rounded-md bg-[#D4AF37] px-3 py-1.5 text-[11px] font-semibold text-[#090B10] hover:bg-[#E4C252] whitespace-nowrap cursor-pointer"
+                  >
+                    Abrir Conselho ({councilOppositionActionsLeft}/{MAX_OPPOSITION_ACTIONS_PER_SEASON})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenSchoolSelect?.()}
+                    className="rounded-md border border-[#252B3B] bg-[#0B0E14] px-3 py-1.5 text-[11px] font-medium text-[#C6CBD6] hover:border-[#D4AF37]/50 hover:text-[#F2D675] whitespace-nowrap cursor-pointer"
+                  >
+                    Trocar Escola
+                  </button>
+                </div>
+
+                {presidency.lastEvent && (
+                  <p className="rounded-lg bg-[#0B0E14] px-3 py-2 text-[11px] leading-relaxed text-[#C6CBD6]">
+                    {presidency.lastEvent.summary}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {isExecutivePresident && presidency && (
               <div className="rounded-xl border border-[#252B3B] bg-[#11141C] p-5">
                 <div className="flex items-center justify-between">
                   <h2 className="inline-flex items-center gap-2 text-sm font-semibold text-[#F1EFEA]">
@@ -1262,6 +1461,29 @@ export function SchoolDashboard({
                     {presidency.reElections === 1 ? 'reeleição' : 'reeleições'}
                   </span>
                 </div>
+
+                {formerSeat && !formerSeat.isPlayer && (
+                  <div className="mt-3 rounded-lg border border-amber-400/25 bg-[#0B0E14] px-3 py-2 text-[11px] space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-amber-300">
+                        Oposição no Conselho: {formerSeat.personName}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSubTab('diretoria')}
+                        className="text-[#F2D675] hover:underline whitespace-nowrap cursor-pointer"
+                      >
+                        Ver →
+                      </button>
+                    </div>
+                    <div className="text-[#98A0B3]">
+                      {OPPOSITION_POSTURE_LABELS[formerSeat.posture].label} · Assento até Eleição{' '}
+                      <span className="font-mono tabular-nums">
+                        {formerSeat.expiresAtElectionYear}
+                      </span>
+                    </div>
+                  </div>
+                )}
 
                 <div className="mt-2.5 flex items-start gap-1.5 text-[11px] text-[#7B849B]">
                   <Lock className="mt-0.5 h-3 w-3 shrink-0 text-[#7B849B]" />
@@ -1662,8 +1884,8 @@ export function SchoolDashboard({
             <div className="rounded-xl border border-[#252B3B] bg-[#11141C] p-6">
               <h2 className="text-base font-semibold text-[#F1EFEA]">Bastidores do Samba</h2>
               <div className="mt-3 max-h-64 space-y-3 overflow-y-auto pr-1">
-                {state.news.slice(0, 8).map((item) => (
-                  <div key={item.id} className="border-b border-white/6 pb-3 last:border-b-0 last:pb-0">
+                {state.news.slice(0, 8).map((item, idx) => (
+                  <div key={`${item.id}_${idx}`} className="border-b border-white/6 pb-3 last:border-b-0 last:pb-0">
                     <div className="text-[11px] text-[#D4AF37]">
                       {item.city} · {item.year}
                     </div>
@@ -2630,7 +2852,7 @@ export function SchoolDashboard({
             state={state}
             school={school}
             division={division}
-            canManage={!isLocked && isPresident}
+            canManage={!isLocked && isExecutivePresident}
             onUpgradeInfra={(kind) => onUpgradeInfra(school.id, kind)}
             onRespondSponsorProposal={onRespondSponsorProposal}
             onTakeLoan={(bank, amount, yrs) => onTakeLoan(school.id, bank, amount, yrs)}

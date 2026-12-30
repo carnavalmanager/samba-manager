@@ -16,6 +16,7 @@ import {
   ProsecutorInterventionRecord,
 } from '../types/carnaval';
 import { getDivisionHoldingMemberIds } from './holding';
+import { getAltaCupulaProtectedSchoolIds } from './altaCupula';
 import { formatCurrency, rankDivisionResults } from './scoring';
 
 /** Limite máximo de viradas de mesa toleradas pelo Ministério Público antes de intervenção obrigatória */
@@ -466,7 +467,10 @@ export function evaluateAndApplyProsecutorIntervention(
       restoredDiv.regulation,
       restoredDiv.city,
       restoredDiv.tier === 1,
-      getDivisionHoldingMemberIds(state, divisionId)
+      new Set<string>([
+        ...getDivisionHoldingMemberIds(state, divisionId),
+        ...getAltaCupulaProtectedSchoolIds(state, divisionId),
+      ])
     );
     nextCurrentResults = {
       ...state.currentResults,

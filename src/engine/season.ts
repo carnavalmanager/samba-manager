@@ -121,11 +121,17 @@ import {
   recordAllCarnavalescosSeasonHistory,
 } from './carnavalescoHistory';
 import { formatTenths } from './scoring';
+import {
+  applyAltaCupulaModToDivisionResults,
+  getAltaCupulaProtectedSchoolIds,
+} from './altaCupula';
 import { simulateDivisionParades } from './simulation';
 import {
+  DefeatedPresidentSeatInput,
   computeSchoolBoardEffects,
   ensureAllSchoolInternalBoards,
   evolveAllSchoolInternalBoards,
+  resolveAiFormerPresidentCouncilPermanence,
 } from './schoolBoard';
 import {
   archiveYoutubeRankingsForNextSeason,
@@ -1360,10 +1366,18 @@ export function startApuracaoPhase(state: GameState): GameState {
       if (interf.incidents.length > 0) {
         const d = preSimState.divisions[divId];
         const holdingProtected = getDivisionHoldingMemberIds(preSimState, divId);
+        const altaCupulaProtected = getAltaCupulaProtectedSchoolIds(preSimState, divId);
+        const combinedProtected = new Set<string>([...holdingProtected, ...altaCupulaProtected]);
         simulated = calibrateDivisionResultsMathematically(
           interf.results,
           d,
           interf.schools,
+          combinedProtected
+        );
+        simulated = applyAltaCupulaModToDivisionResults(
+          simulated,
+          d,
+          preSimState,
           holdingProtected
         );
         workingSchools = interf.schools;
@@ -1667,7 +1681,9 @@ export function finalizeSeasonToOffseason(state: GameState): GameState {
     phase: 'offseason',
     schools,
     apuracaoCompleted: completedMap,
-    history: [...newHistoryEntries, ...working.history],
+    // Mantém até 2.500 registros detalhados (~250 temporadas completas) sem estourar armazenamento em jogos infinitos;
+    // os títulos históricos e de acesso das escolas continuam acumulando permanentemente sem limite.
+    history: [...newHistoryEntries, ...working.history].slice(0, 2500),
     news: [...newNews, ...working.news].slice(0, 60),
     lastSavedAt: new Date().toISOString(),
   };
@@ -2239,8 +2255,20 @@ export function advanceToNextSeason(state: GameState): GameState {
   }
 
   // 2c. Mudanças de gestão presidencial (eleições internas e impeachments nas escolas CPU)
-  const isPlayerPresident = !state.directorMode && (state.playerRole ?? 'president') === 'president';
+  // Inclui assento automático temporário no Conselho Deliberativo para ex-presidentes derrotados em eleição
+  // e verificação estrita da condição de permanência na eleição seguinte!
+  const playerInCouncilOpposition = Boolean(
+    !state.directorMode &&
+      (state.playerRole ?? 'president') === 'president' &&
+      state.presidency?.councilOppositionMode
+  );
+  const isPlayerPresident =
+    !state.directorMode &&
+    (state.playerRole ?? 'president') === 'president' &&
+    !playerInCouncilOpposition;
   const newPresidentSchoolIds = new Set<string>();
+  const defeatedPresidentBySchool = new Map<string, DefeatedPresidentSeatInput>();
+
   for (const s of Object.values(schools)) {
     if (isPlayerPresident && s.id === state.playerSchoolId) {
       if (state.presidency) {
@@ -2250,15 +2278,28 @@ export function advanceToNextSeason(state: GameState): GameState {
       continue;
     }
 
+    // Se um novo presidente acabou de ser eleito para iniciar em `nextYear` (ex.: vitória sobre o jogador no fim de `state.year`),
+    // ele ainda não presidiu a temporada atual — pula avaliação de impeachment/eleição nesta primeira virada!
+    if ((s.presidentTermStartYear ?? 0) >= nextYear) {
+      continue;
+    }
+
     const oldPres = s.presidentName ?? 'Diretoria Anterior';
+    const termStart = s.presidentTermStartYear ?? Math.max(2024, state.year - 2);
     const termEnd = s.presidentTermEndYear ?? state.year + (hashSimple(`term-${s.id}`) % 3);
     const div = divisions[s.divisionId];
-    const divCount = Math.max(1, Object.values(schools).filter((x) => x.divisionId === s.divisionId).length);
+    const divCount = Math.max(
+      1,
+      Object.values(schools).filter((x) => x.divisionId === s.divisionId).length
+    );
 
     const isGiantFiasco =
       s.prestige >= 78 && s.lastRank >= Math.max(6, divCount - 2) && !relegatedSet.has(s.id);
     const hasSevereCrisis = Boolean(s.financialCrisis && !s.financialCrisis.settled);
     const boardFx = computeSchoolBoardEffects(s);
+    const existingSeat = s.internalBoard?.deliberativeCouncil.formerPresidentSeat ?? null;
+    const hasMotion = Boolean(existingSeat?.impeachmentMotionYear === state.year);
+
     const baseImpeach = relegatedSet.has(s.id)
       ? 0.68
       : isGiantFiasco && hasSevereCrisis
@@ -2267,7 +2308,9 @@ export function advanceToNextSeason(state: GameState): GameState {
           ? 0.34
           : hasSevereCrisis && s.lastRank >= Math.ceil(divCount * 0.65)
             ? 0.38
-            : 0;
+            : hasMotion
+              ? 0.36
+              : 0;
     const impeachmentChance =
       baseImpeach > 0
         ? Math.max(0.05, Math.min(0.95, baseImpeach + boardFx.impeachmentRiskDelta))
@@ -2275,9 +2318,28 @@ export function advanceToNextSeason(state: GameState): GameState {
           ? Math.min(0.32, boardFx.impeachmentRiskDelta)
           : 0;
 
-    if (impeachmentChance > 0 && Math.random() < impeachmentChance) {
+    // 1. Verifica expiração/permanência do assento temporário anterior quando chega a eleição ou ocorre transição
+    const isElectionYearForSchool = state.year >= termEnd;
+    const willImpeach = impeachmentChance > 0 && Math.random() < impeachmentChance;
+    if (
+      existingSeat &&
+      !existingSeat.isPlayer &&
+      (isElectionYearForSchool || willImpeach || state.year >= existingSeat.expiresAtElectionYear)
+    ) {
+      const permRes = resolveAiFormerPresidentCouncilPermanence(s, div, state.year, divCount);
+      if (permRes.news) {
+        movementNews.push(permRes.news);
+      }
+    }
+
+    if (willImpeach) {
+      // Impeachment NÃO concede assento automático temporário no Conselho ao presidente cassado!
       let nextPres = pickNewCpuPresident(s.id, nextYear, oldPres);
-      for (let tries = 1; tries <= 5 && isAiPersonBlockedFromSchool(updatedElectionCooldowns, s.id, nextPres, nextYear); tries++) {
+      for (
+        let tries = 1;
+        tries <= 5 && isAiPersonBlockedFromSchool(updatedElectionCooldowns, s.id, nextPres, nextYear);
+        tries++
+      ) {
         nextPres = pickNewCpuPresident(`${s.id}_${tries}`, nextYear + tries, oldPres);
       }
       updatedElectionCooldowns = recordElectionLossCooldown(updatedElectionCooldowns, {
@@ -2294,9 +2356,11 @@ export function advanceToNextSeason(state: GameState): GameState {
       newPresidentSchoolIds.add(s.id);
       const causeText = relegatedSet.has(s.id)
         ? 'após descenso'
-        : hasSevereCrisis
-          ? 'após crise financeira e campanha fraca'
-          : 'após campanha muito abaixo da expectativa';
+        : hasMotion
+          ? 'após ofensiva da oposição no Conselho'
+          : hasSevereCrisis
+            ? 'após crise financeira e campanha fraca'
+            : 'após campanha muito abaixo da expectativa';
       changeEvents.push({
         id: `chg_pres_imp_${nextYear}_${s.id}`,
         year: nextYear,
@@ -2308,9 +2372,9 @@ export function advanceToNextSeason(state: GameState): GameState {
         reason: 'impeachment',
         previousName: oldPres,
         newName: nextPres,
-        summary: `Impeachment ${causeText}: ${oldPres} deixa o cargo e ${nextPres} assume a presidência (${nextYear}–${nextYear + 2}).`,
+        summary: `Impeachment ${causeText}: ${oldPres} deixa o cargo (sem assento automático no Conselho) e ${nextPres} assume a presidência (${nextYear}–${nextYear + 2}).`,
       });
-      if (div.tier <= 2) {
+      if (div.tier <= 2 || s.id === state.playerSchoolId) {
         movementNews.push({
           id: `news_pres_imp_${nextYear}_${s.id}`,
           year: nextYear,
@@ -2320,11 +2384,11 @@ export function advanceToNextSeason(state: GameState): GameState {
           detail: `Conselho Deliberativo afastou ${oldPres} e prometeu reformulação profunda nos segmentos e no barracão.`,
         });
       }
-    } else if (state.year >= termEnd) {
+    } else if (isElectionYearForSchool) {
       const goodResult = s.lastRank <= Math.ceil(divCount * 0.45);
       const rawReelectChance =
         s.lastRank === 1
-          ? 0.90
+          ? 0.9
           : s.lastSeasonMovement === 'promoted'
             ? 0.84
             : hasSevereCrisis
@@ -2334,7 +2398,12 @@ export function advanceToNextSeason(state: GameState): GameState {
                 : 0.26;
       const reelectChance = Math.max(
         0.08,
-        Math.min(0.96, rawReelectChance - boardFx.impeachmentRiskDelta * 0.7)
+        Math.min(
+          0.96,
+          rawReelectChance -
+            boardFx.impeachmentRiskDelta * 0.55 -
+            boardFx.reelectionOppositionDrag
+        )
       );
       if (Math.random() < reelectChance) {
         s.presidentTermStartYear = nextYear;
@@ -2363,7 +2432,8 @@ export function advanceToNextSeason(state: GameState): GameState {
           });
         }
       } else {
-        // Registra quarentena eleitoral de 5 anos para o presidente IA derrotado
+        // DERROTA ELEITORAL IA: registra quarentena presidencial de 5 anos E concede assento automático
+        // temporário no Conselho Deliberativo (voz e voto) válido estritamente até a próxima eleição (nextYear + 2)!
         updatedElectionCooldowns = recordElectionLossCooldown(updatedElectionCooldowns, {
           schoolId: s.id,
           schoolName: s.shortName,
@@ -2373,13 +2443,36 @@ export function advanceToNextSeason(state: GameState): GameState {
           reason: 'reelection_lost',
         });
         let nextPres = pickNewCpuPresident(s.id, nextYear, oldPres);
-        for (let tries = 1; tries <= 5 && isAiPersonBlockedFromSchool(updatedElectionCooldowns, s.id, nextPres, nextYear); tries++) {
+        for (
+          let tries = 1;
+          tries <= 5 && isAiPersonBlockedFromSchool(updatedElectionCooldowns, s.id, nextPres, nextYear);
+          tries++
+        ) {
           nextPres = pickNewCpuPresident(`${s.id}_${tries}`, nextYear + tries, oldPres);
         }
         s.presidentName = nextPres;
         s.presidentTermStartYear = nextYear;
         s.presidentTermEndYear = nextYear + 2;
         newPresidentSchoolIds.add(s.id);
+
+        // Só instala o ex-presidente IA no slot principal se não estiver ocupado pelo jogador como Conselheiro Efetivo
+        const playerStillHoldingElectedSeat = Boolean(
+          s.id === state.playerSchoolId &&
+            playerInCouncilOpposition &&
+            s.internalBoard?.deliberativeCouncil.formerPresidentSeat?.isPlayer
+        );
+        if (!playerStillHoldingElectedSeat) {
+          defeatedPresidentBySchool.set(s.id, {
+            formerPresidentName: oldPres,
+            isPlayer: false,
+            previousTermStartYear: termStart,
+            previousTermEndYear: termEnd,
+            electionLostYear: state.year,
+            expiresAtElectionYear: nextYear + 2,
+            voteSharePct: Math.max(18, Math.min(49, Math.round(reelectChance * 72 + 10))),
+          });
+        }
+
         changeEvents.push({
           id: `chg_pres_elec_${nextYear}_${s.id}`,
           year: nextYear,
@@ -2391,16 +2484,16 @@ export function advanceToNextSeason(state: GameState): GameState {
           reason: 'election',
           previousName: oldPres,
           newName: nextPres,
-          summary: `Nova gestão eleita: ${nextPres} vence as urnas e sucede ${oldPres} (${nextYear}–${nextYear + 2}; ${oldPres} inelegível nesta escola até ${state.year + 5}).`,
+          summary: `Nova gestão eleita: ${nextPres} vence as urnas e sucede ${oldPres} (${nextYear}–${nextYear + 2}). ${oldPres} ganha assento automático temporário no Conselho Deliberativo (voz e voto) até ${nextYear + 2}.`,
         });
-        if (div.tier <= 2) {
+        if (div.tier <= 2 || s.id === state.playerSchoolId) {
           movementNews.push({
             id: `news_pres_elec_${nextYear}_${s.id}`,
             year: nextYear,
             city: s.city,
             type: 'regulation',
             headline: `Eleição disputada na ${s.shortName}: ${nextPres} derruba chapa da situação`,
-            detail: `Oposição vence as urnas na quadra, substitui ${oldPres} para ${nextYear}–${nextYear + 2} e prepara mudanças no elenco.`,
+            detail: `Oposição vence as urnas na quadra para ${nextYear}–${nextYear + 2}, mas ${oldPres} permanece no Conselho com voz e voto até ${nextYear + 2} como fiscal institucional.`,
           });
         }
       }
@@ -2413,9 +2506,11 @@ export function advanceToNextSeason(state: GameState): GameState {
     divisions,
     resultsByDiv: state.currentResults,
     newPresidentSchoolIds,
+    defeatedPresidentBySchool,
     relegatedSet,
     playerSchoolId: state.directorMode ? null : state.playerSchoolId,
     playerRole: state.playerRole,
+    playerInCouncilOpposition,
     year: state.year,
     nextYear,
   });
@@ -2439,13 +2534,15 @@ export function advanceToNextSeason(state: GameState): GameState {
   // 2c. REFORÇO FINANCEIRO DE ESCOLAS GRANDES E OPERAÇÃO RETORNO DE REBAIXADAS (ANTES DO MERCADO!)
   // Garante que escolas grandes entrem capitalizadas para contratar os melhores segmentos e
   // escolas rebaixadas relevantes mobilizem caixa proporcional à sua relevância para tentar voltar.
+  const executivePlayerSchoolId =
+    state.directorMode || playerInCouncilOpposition ? null : state.playerSchoolId;
   const reinforceRoll = runAiFinancialReinforcementAndComebackAI(
     schools,
     divisions,
     state.professionals,
     state.councils,
     nextYear,
-    state.directorMode ? null : state.playerSchoolId,
+    executivePlayerSchoolId,
     relegatedFromDivMap,
     nextEconomy
   );
@@ -2463,7 +2560,7 @@ export function advanceToNextSeason(state: GameState): GameState {
     nextEconomy.priceIndex
   );
 
-  // 3. IA do Mercado (no modo Carnavalesco, o presidente CPU contrata os demais segmentos)
+  // 3. IA do Mercado (no modo Carnavalesco ou Conselheiro de Oposição, o presidente CPU contrata os segmentos!)
   const isCarnavalescoMode = state.playerRole === 'carnavalesco';
   const protectedCarnSchoolId =
     isCarnavalescoMode &&
@@ -2485,7 +2582,7 @@ export function advanceToNextSeason(state: GameState): GameState {
     divisions,
     preMarketPros,
     relegatedSet,
-    isCarnavalescoMode ? null : state.playerSchoolId,
+    isCarnavalescoMode || playerInCouncilOpposition ? null : state.playerSchoolId,
     isCarnavalescoMode ? (state.carnavalescoCareer?.proId ?? 'pro_player_carnavalesco') : null,
     state.currentResults,
     nextEconomy.priceIndex,
@@ -2661,7 +2758,7 @@ export function advanceToNextSeason(state: GameState): GameState {
     schools,
     divisions,
     nextYear,
-    state.directorMode ? null : state.playerSchoolId,
+    executivePlayerSchoolId,
     false,
     nextRetiredEnredoTitles,
     updatedPros,
@@ -2687,7 +2784,7 @@ export function advanceToNextSeason(state: GameState): GameState {
     readySchools,
     divisions,
     nextYear,
-    state.directorMode ? null : state.playerSchoolId,
+    executivePlayerSchoolId,
     state.currentResults,
     nextEconomy
   );

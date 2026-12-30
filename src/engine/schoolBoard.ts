@@ -7,7 +7,12 @@ import {
   CouncilStance,
   Division,
   DivisionId,
+  ElectedFormerPresidentCouncilor,
   ExecutiveDirectorProfile,
+  FormerPresidentCouncilSeat,
+  FormerPresidentOppositionActionType,
+  FormerPresidentOppositionPosture,
+  FormerPresidentSeatOutcome,
   GameState,
   GeneralSecretaryProfile,
   MarketNewsItem,
@@ -119,11 +124,302 @@ export const COUNCIL_STANCE_LABELS: Record<CouncilStance, { label: string; color
   oposicao: { label: 'Oposição Forte', colorClass: 'text-rose-400' },
 };
 
+export const OPPOSITION_POSTURE_LABELS: Record<
+  FormerPresidentOppositionPosture,
+  { label: string; desc: string; colorClass: string; tone: 'sky' | 'amber' | 'rose' }
+> = {
+  fiscalizacao_tecnica: {
+    label: 'Fiscalização Técnica',
+    desc: 'Acompanha contratos e prestação de contas com cobrança equilibrada diante de uma gestão estável.',
+    colorClass: 'text-sky-300',
+    tone: 'sky',
+  },
+  cobranca_ativa: {
+    label: 'Cobrança Ativa',
+    desc: 'Pressiona a base aliada, questiona decisões de barracão/caixa e exige metas competitivas.',
+    colorClass: 'text-amber-300',
+    tone: 'amber',
+  },
+  oposicao_ofensiva: {
+    label: 'Oposição Ofensiva',
+    desc: 'Mobiliza bancada contrária, abre auditorias fiscais e articula desgaste ou impeachment ante a crise.',
+    colorClass: 'text-rose-400',
+    tone: 'rose',
+  },
+};
+
 export function deriveCouncilStance(supportPct: number): CouncilStance {
   if (supportPct >= 66) return 'aliado';
   if (supportPct >= 52) return 'vigilante';
   if (supportPct >= 40) return 'dividido';
   return 'oposicao';
+}
+
+export interface DefeatedPresidentSeatInput {
+  formerPresidentName: string;
+  isPlayer: boolean;
+  previousTermStartYear: number;
+  previousTermEndYear: number;
+  electionLostYear: number;
+  expiresAtElectionYear: number;
+  voteSharePct?: number;
+}
+
+/**
+ * Calcula a chance transparente (18..88%) de o ex-presidente conquistar uma cadeira efetiva
+ * no Conselho Deliberativo ao disputar a eleição seguinte (condição de permanência).
+ */
+export function computeFormerPresidentCouncilOdds(
+  seat: Pick<FormerPresidentCouncilSeat, 'oppositionInfluence' | 'auditsTriggered' | 'posture'>,
+  school: School,
+  divCount = 12
+): number {
+  const bottomThird = school.lastRank >= Math.max(3, Math.ceil(divCount * 0.7));
+  const topThird = school.lastRank > 0 && school.lastRank <= Math.max(2, Math.ceil(divCount * 0.35));
+  const hasCrisis = Boolean(school.financialCrisis && !school.financialCrisis.settled) || school.budget < 0;
+
+  let odds = 22 + (seat.oppositionInfluence - 36) * 0.92;
+  odds += Math.min(14, seat.auditsTriggered * 4.5);
+  if (seat.posture === 'oposicao_ofensiva') odds += 7;
+  else if (seat.posture === 'cobranca_ativa') odds += 3;
+  else if (topThird && !hasCrisis) odds -= 5;
+
+  if (bottomThird || hasCrisis) odds += 6;
+  if (school.historicalTitles >= 3) odds += 2;
+
+  return clamp(Math.round(odds), 18, 88);
+}
+
+/**
+ * Concede o assento automático temporário (com direito a voz e voto) no Conselho Deliberativo
+ * estritamente ao ex-presidente derrotado na eleição presidencial, válido até a próxima eleição.
+ */
+export function installFormerPresidentCouncilSeat(
+  school: School,
+  division: Division | undefined,
+  input: DefeatedPresidentSeatInput
+): { seat: FormerPresidentCouncilSeat; news: MarketNewsItem | null } {
+  if (!school.internalBoard) {
+    school.internalBoard = buildInitialSchoolBoard(school, division, input.electionLostYear);
+  }
+  const board = school.internalBoard;
+  const co = board.deliberativeCouncil;
+
+  const voteBase =
+    typeof input.voteSharePct === 'number'
+      ? 34 + input.voteSharePct * 0.85
+      : 54 + (hashSeed(`opp-inf-${school.id}-${input.electionLostYear}`) % 18);
+  const prestigeLift = Math.round((school.prestige - 62) * 0.24);
+  const titlesLift = Math.min(10, Math.round(school.historicalTitles * 1.4));
+  const oppositionInfluence = clamp(Math.round(voteBase + prestigeLift + titlesLift), 36, 84);
+  const fiscalPressure = clamp(Math.round(5 + (oppositionInfluence - 38) * 0.17), 5, 14);
+  const posture: FormerPresidentOppositionPosture =
+    oppositionInfluence >= 68 ? 'cobranca_ativa' : 'fiscalizacao_tecnica';
+
+  const seat: FormerPresidentCouncilSeat = {
+    personName: input.formerPresidentName,
+    isPlayer: input.isPlayer,
+    previousTermStartYear: input.previousTermStartYear,
+    previousTermEndYear: input.previousTermEndYear,
+    electionLostYear: input.electionLostYear,
+    expiresAtElectionYear: input.expiresAtElectionYear,
+    status: 'temporary_automatic',
+    hasVoice: true,
+    hasVote: true,
+    oppositionInfluence,
+    fiscalPressure,
+    posture,
+    auditsTriggered: 0,
+    lastStatement: `Assumiu o assento automático temporário no Conselho Deliberativo (voz e voto) até a eleição de ${input.expiresAtElectionYear}, prometendo fiscalização rigorosa das contas e do barracão.`,
+  };
+  seat.councilReelectionOddsPct = computeFormerPresidentCouncilOdds(seat, school);
+
+  co.formerPresidentSeat = seat;
+  // Oposição institucional já nasce moderando a lua de mel da nova diretoria e elevando o rigor fiscal
+  const supportTrim = clamp(Math.round(4 + (oppositionInfluence - 45) * 0.16), 4, 12);
+  co.governmentSupportPct = clamp(co.governmentSupportPct - supportTrim, 24, 88);
+  co.fiscalRigor = clamp(co.fiscalRigor + Math.round(fiscalPressure * 0.55), 50, 98);
+  co.stance = deriveCouncilStance(co.governmentSupportPct);
+  co.lastResolution = `Ex-presidente ${seat.personName} tomou posse no assento automático temporário (voz e voto até ${seat.expiresAtElectionYear}), reforçando a ala fiscal e de oposição institucional.`;
+
+  board.chronicle = [
+    `${input.electionLostYear}: Derrotado(a) nas urnas, ${seat.personName} não deixou a escola e assumiu assento automático temporário no Conselho Deliberativo (voz e voto até a eleição de ${seat.expiresAtElectionYear}).`,
+    ...board.chronicle,
+  ].slice(0, 10);
+  board.governanceHealth = computeBoardGovernanceHealth(board);
+
+  const news: MarketNewsItem | null =
+    input.isPlayer || (division?.tier ?? 3) <= 2
+      ? {
+          id: `news_fp_seat_${input.electionLostYear}_${school.id}`,
+          year: input.electionLostYear,
+          city: school.city,
+          type: 'regulation',
+          headline: `${seat.personName} assume oposição institucional no Conselho da ${school.shortName}`,
+          detail: `Após perder a eleição presidencial, ${seat.personName} ganhou assento automático temporário com voz e voto até ${seat.expiresAtElectionYear} e promete fiscalizar cada passo da nova diretoria.`,
+        }
+      : null;
+
+  return { seat, news };
+}
+
+/**
+ * Resolve a condição de permanência na eleição seguinte para ex-presidentes controlados pela IA
+ * (ou quando o jogador já deixou a escola): se não se candidatar ou não for eleito ao Conselho,
+ * perde o assento automaticamente!
+ */
+export function resolveAiFormerPresidentCouncilPermanence(
+  school: School,
+  division: Division | undefined,
+  electionYear: number,
+  divCount = 12
+): { outcome: FormerPresidentSeatOutcome | null; news: MarketNewsItem | null } {
+  const board = school.internalBoard;
+  if (!board) return { outcome: null, news: null };
+  const co = board.deliberativeCouncil;
+
+  // Também renova/encerra mandatos regulares vencidos de ex-presidentes já eleitos ao Conselho
+  if (co.electedFormerPresidents && co.electedFormerPresidents.length > 0) {
+    const stillActive: ElectedFormerPresidentCouncilor[] = [];
+    for (const ec of co.electedFormerPresidents) {
+      if (ec.isPlayer) {
+        stillActive.push(ec);
+        continue;
+      }
+      if (electionYear >= ec.termEndYear) {
+        const stayProb = clamp(0.25 + (ec.influence - 45) * 0.01, 0.15, 0.65);
+        if (Math.random() < stayProb) {
+          stillActive.push({
+            ...ec,
+            electedYear: electionYear,
+            termEndYear: electionYear + 3,
+            influence: clamp(ec.influence - 3, 30, 82),
+            lastNote: `Reeleito(a) conselheiro(a) efetivo(a) em ${electionYear} (${electionYear}–${electionYear + 3}).`,
+          });
+        } else {
+          board.chronicle = [
+            `${electionYear}: Ex-presidente ${ec.personName} encerrou seu mandato regular no Conselho Deliberativo.`,
+            ...board.chronicle,
+          ].slice(0, 10);
+        }
+      } else {
+        stillActive.push(ec);
+      }
+    }
+    co.electedFormerPresidents = stillActive.slice(0, 3);
+  }
+
+  const seat = co.formerPresidentSeat;
+  if (!seat) return { outcome: null, news: null };
+
+  // Se o assento é de um conselheiro efetivo do jogador que ainda não expirou ou aguarda voto UI, não resolve por IA
+  if (seat.isPlayer && seat.councilElectionPending) {
+    return { outcome: null, news: null };
+  }
+
+  const oddsPct = computeFormerPresidentCouncilOdds(seat, school, divCount);
+  const runProb = clamp(
+    0.34 +
+      (seat.oppositionInfluence - 44) * 0.012 +
+      Math.min(0.18, seat.auditsTriggered * 0.06) +
+      (seat.posture === 'oposicao_ofensiva'
+        ? 0.14
+        : seat.posture === 'cobranca_ativa'
+          ? 0.06
+          : -0.08),
+    0.18,
+    0.9
+  );
+  const decidedToRun = Math.random() < runProb;
+
+  let outcome: FormerPresidentSeatOutcome;
+  let news: MarketNewsItem | null = null;
+
+  if (!decidedToRun) {
+    outcome = {
+      personName: seat.personName,
+      isPlayer: seat.isPlayer,
+      electionYear,
+      outcome: 'did_not_run',
+      summary: `${seat.personName} não se candidatou ao Conselho na eleição de ${electionYear} e perdeu automaticamente o assento temporário.`,
+    };
+    co.formerPresidentSeat = null;
+    co.lastResolution = `Assento temporário de ${seat.personName} expirou automaticamente em ${electionYear} por ausência de candidatura ao Conselho.`;
+    board.chronicle = [`${electionYear}: ${outcome.summary}`, ...board.chronicle].slice(0, 10);
+    if ((division?.tier ?? 3) <= 2) {
+      news = {
+        id: `news_fp_exit_norun_${electionYear}_${school.id}`,
+        year: electionYear,
+        city: school.city,
+        type: 'regulation',
+        headline: `${seat.personName} deixa o Conselho da ${school.shortName} ao fim do prazo`,
+        detail: outcome.summary,
+      };
+    }
+  } else {
+    const won = Math.random() * 100 < oddsPct;
+    if (won) {
+      outcome = {
+        personName: seat.personName,
+        isPlayer: seat.isPlayer,
+        electionYear,
+        outcome: 'elected_to_council',
+        summary: `Ex-presidente ${seat.personName} concorreu e foi eleito(a) para cadeira efetiva no Conselho Deliberativo em ${electionYear} (mandato até ${electionYear + 3}).`,
+      };
+      const newElected: ElectedFormerPresidentCouncilor = {
+        personName: seat.personName,
+        isPlayer: seat.isPlayer,
+        electedYear: electionYear,
+        termEndYear: electionYear + 3,
+        influence: clamp(Math.round(seat.oppositionInfluence * 0.88), 35, 86),
+        lastNote: `Venceu a eleição do Conselho em ${electionYear} após atuação como fiscal institucional.`,
+      };
+      co.electedFormerPresidents = [
+        newElected,
+        ...(co.electedFormerPresidents ?? []).filter(
+          (e) => e.personName.toLowerCase() !== seat.personName.toLowerCase()
+        ),
+      ].slice(0, 3);
+      co.formerPresidentSeat = null;
+      co.lastResolution = `${seat.personName} cumpriu a condição estatutária e conquistou mandato efetivo no Conselho Deliberativo (${electionYear}–${electionYear + 3}).`;
+      board.chronicle = [`${electionYear}: ${outcome.summary}`, ...board.chronicle].slice(0, 10);
+      if ((division?.tier ?? 3) <= 2) {
+        news = {
+          id: `news_fp_elected_${electionYear}_${school.id}`,
+          year: electionYear,
+          city: school.city,
+          type: 'regulation',
+          headline: `Ex-presidente ${seat.personName} vence urnas e segue no Conselho da ${school.shortName}`,
+          detail: outcome.summary,
+        };
+      }
+    } else {
+      outcome = {
+        personName: seat.personName,
+        isPlayer: seat.isPlayer,
+        electionYear,
+        outcome: 'not_reelected',
+        summary: `${seat.personName} disputou vaga no Conselho em ${electionYear}, mas não se elegeu e perdeu automaticamente o assento temporário.`,
+      };
+      co.formerPresidentSeat = null;
+      co.lastResolution = `Fim de ciclo: ${seat.personName} não obteve votos para o Conselho em ${electionYear} e perdeu o assento temporário.`;
+      board.chronicle = [`${electionYear}: ${outcome.summary}`, ...board.chronicle].slice(0, 10);
+      if ((division?.tier ?? 3) <= 2) {
+        news = {
+          id: `news_fp_exit_lost_${electionYear}_${school.id}`,
+          year: electionYear,
+          city: school.city,
+          type: 'regulation',
+          headline: `${seat.personName} não se elege ao Conselho e encerra ciclo na ${school.shortName}`,
+          detail: outcome.summary,
+        };
+      }
+    }
+  }
+
+  co.seatHistory = [outcome, ...(co.seatHistory ?? [])].slice(0, 8);
+  board.governanceHealth = computeBoardGovernanceHealth(board);
+  return { outcome, news };
 }
 
 export function computeBoardGovernanceHealth(board: Omit<SchoolInternalBoard, 'governanceHealth'>): number {
@@ -364,8 +660,10 @@ export interface SchoolBoardOperationalEffects {
   revenueSponsorMult: number;
   /** Ajuste de influência política na liga e diplomacia (-5..+8) */
   politicalInfluenceBonus: number;
-  /** Modulador de risco de impeachment presidencial (-0.22..+0.24) */
+  /** Modulador de risco de impeachment presidencial (-0.22..+0.34) */
   impeachmentRiskDelta: number;
+  /** Desgaste eleitoral imposto pela oposição institucional do ex-presidente (0..0.20) */
+  reelectionOppositionDrag: number;
   /** Fator multiplicador de risco de penalidades/burocracia (0.76..1.14 — menor = mais protegido!) */
   penaltyRiskMult: number;
   /** Impacto fino nas cabines pela qualidade documental (Livro Abre-Alas) e estabilidade institucional (-0.35..+0.55) */
@@ -384,6 +682,7 @@ export function computeSchoolBoardEffects(school: School): SchoolBoardOperationa
       revenueSponsorMult: 1,
       politicalInfluenceBonus: 0,
       impeachmentRiskDelta: 0,
+      reelectionOppositionDrag: 0,
       penaltyRiskMult: 1,
       judgingCredibilityBonus: 0,
       marketNegotiationBonus: 0,
@@ -394,6 +693,8 @@ export function computeSchoolBoardEffects(school: School): SchoolBoardOperationa
   const ex = b.executiveBoard;
   const co = b.deliberativeCouncil;
   const se = b.generalSecretary;
+  const fpSeat = co.formerPresidentSeat ?? null;
+  const electedCount = co.electedFormerPresidents?.length ?? 0;
 
   const health = b.governanceHealth;
   const healthLabel: SchoolBoardOperationalEffects['healthLabel'] =
@@ -413,7 +714,8 @@ export function computeSchoolBoardEffects(school: School): SchoolBoardOperationa
     (vp.competence - 68) * 0.001 +
     (vp.profile === 'captador_recursos' ? 0.032 : 0) +
     (se.profile === 'gestao_social' ? 0.015 : 0) +
-    (co.fiscalRigor >= 82 ? 0.012 : 0);
+    (co.fiscalRigor >= 82 ? 0.012 : 0) +
+    (fpSeat && fpSeat.posture === 'fiscalizacao_tecnica' ? 0.006 : 0);
   const revenueSponsorMult = Number(clamp(1 + revBase, 0.94, 1.10).toFixed(3));
 
   // Peso político na liga: Vice Articulador + Conselho coeso + Secretaria institucional
@@ -421,14 +723,40 @@ export function computeSchoolBoardEffects(school: School): SchoolBoardOperationa
     (vp.politicalWeight - 68) * 0.14 +
     (vp.profile === 'articulador_liga' ? 2.4 : 0) +
     (se.profile === 'relacoes_institucionais' ? 1.4 : 0) +
-    (co.stance === 'aliado' ? 1.6 : co.stance === 'oposicao' ? -2.8 : 0);
+    (co.stance === 'aliado' ? 1.6 : co.stance === 'oposicao' ? -2.8 : 0) -
+    (fpSeat?.posture === 'oposicao_ofensiva' ? 2 : fpSeat?.posture === 'cobranca_ativa' ? 1 : 0);
   const politicalInfluenceBonus = Math.round(clamp(polRaw, -5, 8));
 
-  // Risco de impeachment: Conselho opositor + Vice ambicioso/desleal elevam muito a pressão!
+  // Risco de impeachment: Conselho opositor + Vice ambicioso + Fiscalização/Oposição do ex-presidente!
   let impDelta = (58 - co.governmentSupportPct) * 0.0052;
   if (vp.profile === 'opositor_ambicioso' && vp.loyalty < 55) impDelta += 0.11;
   if (vp.loyalty >= 82 && co.stance === 'aliado') impDelta -= 0.08;
-  const impeachmentRiskDelta = Number(clamp(impDelta, -0.22, 0.26).toFixed(3));
+
+  let reelectionOppositionDrag = 0;
+  if (fpSeat) {
+    const infFactor = clamp((fpSeat.oppositionInfluence - 35) / 55, 0.1, 1.1);
+    if (fpSeat.posture === 'oposicao_ofensiva') {
+      impDelta += 0.06 + infFactor * 0.09;
+      reelectionOppositionDrag += 0.09 + infFactor * 0.08;
+    } else if (fpSeat.posture === 'cobranca_ativa') {
+      impDelta += 0.025 + infFactor * 0.04;
+      reelectionOppositionDrag += 0.045 + infFactor * 0.045;
+    } else {
+      impDelta += 0.005 + infFactor * 0.015;
+      reelectionOppositionDrag += 0.015 + infFactor * 0.02;
+    }
+    if (fpSeat.impeachmentMotionYear) {
+      impDelta += 0.12;
+      reelectionOppositionDrag += 0.04;
+    }
+  }
+  if (electedCount > 0) {
+    impDelta += Math.min(0.03, electedCount * 0.012);
+    reelectionOppositionDrag += Math.min(0.04, electedCount * 0.015);
+  }
+
+  const impeachmentRiskDelta = Number(clamp(impDelta, -0.22, 0.36).toFixed(3));
+  reelectionOppositionDrag = Number(clamp(reelectionOppositionDrag, 0, 0.22).toFixed(3));
 
   // Proteção contra penalidades / erros de pista / burocracia: Secretaria Geral!
   const secAvg = (se.complianceRating + se.documentationIntegrity + se.bureaucracySpeed) / 3;
@@ -460,6 +788,7 @@ export function computeSchoolBoardEffects(school: School): SchoolBoardOperationa
     revenueSponsorMult,
     politicalInfluenceBonus,
     impeachmentRiskDelta,
+    reelectionOppositionDrag,
     penaltyRiskMult,
     judgingCredibilityBonus,
     marketNegotiationBonus,
@@ -478,9 +807,11 @@ export function evolveAllSchoolInternalBoards(params: {
   divisions: Record<DivisionId, Division>;
   resultsByDiv: Partial<Record<DivisionId, SchoolParadeResult[]>>;
   newPresidentSchoolIds: Set<string>;
+  defeatedPresidentBySchool?: Map<string, DefeatedPresidentSeatInput>;
   relegatedSet: Set<string>;
   playerSchoolId: string | null;
   playerRole?: 'president' | 'carnavalesco';
+  playerInCouncilOpposition?: boolean;
   year: number;
   nextYear: number;
 }): { news: MarketNewsItem[] } {
@@ -489,15 +820,17 @@ export function evolveAllSchoolInternalBoards(params: {
     divisions,
     resultsByDiv,
     newPresidentSchoolIds,
+    defeatedPresidentBySchool,
     relegatedSet,
     playerSchoolId,
     playerRole,
+    playerInCouncilOpposition,
     year,
     nextYear,
   } = params;
 
   const news: MarketNewsItem[] = [];
-  const isPlayerPresident = playerRole !== 'carnavalesco';
+  const isPlayerPresident = playerRole !== 'carnavalesco' && !playerInCouncilOpposition;
 
   const resultBySchool = new Map<string, SchoolParadeResult>();
   for (const list of Object.values(resultsByDiv)) {
@@ -518,6 +851,7 @@ export function evolveAllSchoolInternalBoards(params: {
     const isPromoted = sc.lastSeasonMovement === 'promoted';
     const hadCrisis = Boolean(sc.financialCrisis && !sc.financialCrisis.settled);
     const hadPenalties = (res?.totalPenaltyTenths ?? 0) < 0;
+    const hasDeficit = sc.budget < 0;
     const divCount = Math.max(
       4,
       Object.values(schools).filter((x) => x.divisionId === sc.divisionId).length
@@ -594,8 +928,19 @@ export function evolveAllSchoolInternalBoards(params: {
       board.chronicle = [
         `${nextYear}: Reforma completa na cúpula — ${newVpName} (Vice), ${newExecName} (Dir. Executivo) e ${newSecName} (Secretaria Geral) assumem com ${freshSupport}% de apoio no Conselho.`,
         ...board.chronicle,
-      ].slice(0, 8);
-      board.governanceHealth = computeBoardGovernanceHealth(board);
+      ].slice(0, 10);
+
+      // Se a troca de comando foi por DERROTA ELEITORAL (nunca impeachment), o ex-presidente derrotado
+      // ganha imediatamente o assento automático temporário (voz e voto) até a próxima eleição!
+      const defeatedInfo = defeatedPresidentBySchool?.get(sc.id);
+      if (defeatedInfo) {
+        const installed = installFormerPresidentCouncilSeat(sc, div, defeatedInfo);
+        if (installed.news) {
+          news.push(installed.news);
+        }
+      } else {
+        board.governanceHealth = computeBoardGovernanceHealth(board);
+      }
       continue;
     }
 
@@ -613,6 +958,94 @@ export function evolveAllSchoolInternalBoards(params: {
     if (board.vicePresidency.profile === 'guardiao_tradicao') supportDelta += 2;
     if (board.vicePresidency.profile === 'opositor_ambicioso' && !topThird) supportDelta -= 5;
 
+    // 2b. Atuação viva, reativa e equilibrada do ex-presidente com assento temporário (fiscal/oposição institucional)
+    const activeSeat = board.deliberativeCouncil.formerPresidentSeat;
+    if (activeSeat) {
+      const severeSlip = isRelegated || hadCrisis || (bottomThird && (hasDeficit || hadPenalties));
+      const moderateSlip = !severeSlip && (bottomThird || hasDeficit || hadPenalties);
+      const strongSuccess = (isChampion || isPromoted || topThird) && !hadCrisis && !hasDeficit;
+
+      let nextPosture: FormerPresidentOppositionPosture;
+      let infDelta = 0;
+      let oppSupportDrag = 0;
+      let rigorDelta = 0;
+
+      if (severeSlip) {
+        nextPosture = 'oposicao_ofensiva';
+        infDelta = 9;
+        oppSupportDrag = -8;
+        rigorDelta = 5;
+        activeSeat.auditsTriggered += 1;
+        activeSeat.lastStatement = isRelegated
+          ? `Abriu ofensiva no Conselho após o rebaixamento de ${year}, cobrando auditoria total e responsabilidade da diretoria.`
+          : hadCrisis
+            ? `Protocolou pedido de auditoria fiscal diante da crise financeira de ${year} e mobilizou a ala opositora.`
+            : `Usou a tribuna para criticar a campanha de ${year} (${sc.lastRank}º lugar) e exigir revisão imediata dos gastos.`;
+      } else if (moderateSlip) {
+        nextPosture = 'cobranca_ativa';
+        infDelta = 3;
+        oppSupportDrag = -4;
+        rigorDelta = 2;
+        activeSeat.lastStatement = hasDeficit
+          ? `Emitiu parecer com ressalvas sobre o caixa negativo em ${year} e exigiu contenção de custos para ${nextYear}.`
+          : `Cobrou evolução técnica após o ${sc.lastRank}º lugar em ${year}, mantendo pressão constante sobre a base aliada.`;
+      } else if (strongSuccess) {
+        nextPosture = 'fiscalizacao_tecnica';
+        infDelta = isChampion ? -6 : -3;
+        oppSupportDrag = -1;
+        rigorDelta = 1;
+        activeSeat.lastStatement = isChampion
+          ? `Reconheceu o mérito do título de ${year}, mas manteve fiscalização técnica sobre contratos e prestação de contas.`
+          : `Atuou em fiscalização técnica moderada após boa campanha (${sc.lastRank}º lugar), preservando vigilância orçamentária.`;
+      } else {
+        nextPosture = 'cobranca_ativa';
+        infDelta = 1;
+        oppSupportDrag = -2;
+        rigorDelta = 1;
+        activeSeat.lastStatement = `Seguiu na tribuna do Conselho acompanhando metas de barracão e orçamento para ${nextYear}.`;
+      }
+
+      activeSeat.posture = nextPosture;
+      activeSeat.oppositionInfluence = clamp(activeSeat.oppositionInfluence + infDelta, 24, 94);
+      activeSeat.fiscalPressure = clamp(
+        Math.round(
+          (nextPosture === 'oposicao_ofensiva' ? 14 : nextPosture === 'cobranca_ativa' ? 9 : 5) +
+            (activeSeat.oppositionInfluence - 50) * 0.14
+        ),
+        4,
+        22
+      );
+      activeSeat.councilReelectionOddsPct = computeFormerPresidentCouncilOdds(activeSeat, sc, divCount);
+      activeSeat.actionsUsedThisYear = [];
+      activeSeat.lastActionYear = undefined;
+      activeSeat.impeachmentMotionYear = undefined;
+
+      supportDelta += oppSupportDrag;
+      board.deliberativeCouncil.fiscalRigor = clamp(
+        board.deliberativeCouncil.fiscalRigor + rigorDelta,
+        50,
+        98
+      );
+
+      if (severeSlip) {
+        board.chronicle = [
+          `${nextYear}: Oposição institucional — ex-presidente ${activeSeat.personName} abriu auditoria no Conselho (${OPPOSITION_POSTURE_LABELS[nextPosture].label}) após os tropeços de ${year}.`,
+          ...board.chronicle,
+        ].slice(0, 10);
+
+        if ((div && div.tier <= 2) || sc.id === playerSchoolId) {
+          news.push({
+            id: `news_fp_audit_${nextYear}_${sc.id}`,
+            year: nextYear,
+            city: sc.city,
+            type: 'regulation',
+            headline: `Pressão interna na ${sc.shortName}: ex-presidente ${activeSeat.personName} abre ofensiva no Conselho`,
+            detail: activeSeat.lastStatement,
+          });
+        }
+      }
+    }
+
     const nextSupport = clamp(board.deliberativeCouncil.governmentSupportPct + supportDelta, 20, 95);
     board.deliberativeCouncil.governmentSupportPct = nextSupport;
     board.deliberativeCouncil.stance = deriveCouncilStance(nextSupport);
@@ -625,9 +1058,13 @@ export function evolveAllSchoolInternalBoards(params: {
     if (isChampion) {
       board.deliberativeCouncil.lastResolution = `Plenária aclamou o título de ${year} e ampliou a base aliada para ${nextSupport}% visando o bicampeonato.`;
     } else if (isRelegated) {
-      board.deliberativeCouncil.lastResolution = `Sessão extraordinária pós-descenso cobrou plano de retorno imediato (base caiu para ${nextSupport}%).`;
+      board.deliberativeCouncil.lastResolution = activeSeat
+        ? `Sob forte pressão do ex-presidente ${activeSeat.personName}, plenária pós-descenso cobrou plano emergencial (base caiu para ${nextSupport}%).`
+        : `Sessão extraordinária pós-descenso cobrou plano de retorno imediato (base caiu para ${nextSupport}%).`;
     } else if (hadCrisis) {
-      board.deliberativeCouncil.lastResolution = `Conselho Fiscal abriu auditoria rigorosa após pendências financeiras e exigiu controle de gastos.`;
+      board.deliberativeCouncil.lastResolution = activeSeat
+        ? `Conselho Fiscal, liderado na oposição por ${activeSeat.personName}, abriu auditoria rigorosa após pendências financeiras.`
+        : `Conselho Fiscal abriu auditoria rigorosa após pendências financeiras e exigiu controle de gastos.`;
     } else if (topThird) {
       board.deliberativeCouncil.lastResolution = `Aprovou as contas de ${year} com elogios à gestão executiva e autorizou reforços estratégicos.`;
     } else {
@@ -813,6 +1250,13 @@ export function performPlayerSchoolBoardAction(
 ): { nextState: GameState; message: string; ok: boolean } {
   const school = state.schools[schoolId];
   if (!school) return { nextState: state, message: 'Escola não encontrada.', ok: false };
+  if (state.presidency?.councilOppositionMode && state.playerSchoolId === schoolId) {
+    return {
+      nextState: state,
+      message: 'Como Conselheiro de Oposição, você atua com voz e voto no Conselho Deliberativo — reformas executivas cabem à presidência eleita.',
+      ok: false,
+    };
+  }
 
   const div = state.divisions[school.divisionId];
   const board: SchoolInternalBoard = school.internalBoard
@@ -982,3 +1426,254 @@ export function performPlayerSchoolBoardAction(
     ok: true,
   };
 }
+
+export const MAX_OPPOSITION_ACTIONS_PER_SEASON = 2;
+
+export interface OppositionActionAvailability {
+  canAct: boolean;
+  actionsRemaining: number;
+  usedThisYear: FormerPresidentOppositionActionType[];
+  canRejectAccounts: boolean;
+  rejectAccountsReason?: string;
+  canMotionImpeachment: boolean;
+  motionImpeachmentReason?: string;
+}
+
+/**
+ * Avalia reativamente quais ações de Voz e Voto estão liberadas para o jogador
+ * enquanto ocupa o assento de ex-presidente no Conselho Deliberativo.
+ */
+export function getPlayerCouncilOppositionAvailability(
+  state: GameState,
+  schoolId: string
+): OppositionActionAvailability {
+  const school = state.schools[schoolId];
+  const board = school?.internalBoard;
+  const seat = board?.deliberativeCouncil.formerPresidentSeat ?? null;
+  const isPlayerHolder =
+    Boolean(seat?.isPlayer) &&
+    state.playerSchoolId === schoolId &&
+    Boolean(state.presidency?.councilOppositionMode) &&
+    !state.presidency?.councilElectionPending;
+
+  if (!school || !board || !seat || !isPlayerHolder) {
+    return {
+      canAct: false,
+      actionsRemaining: 0,
+      usedThisYear: [],
+      canRejectAccounts: false,
+      canMotionImpeachment: false,
+    };
+  }
+
+  const usedThisYear =
+    seat.lastActionYear === state.year ? (seat.actionsUsedThisYear ?? []) : [];
+  const actionsRemaining = Math.max(0, MAX_OPPOSITION_ACTIONS_PER_SEASON - usedThisYear.length);
+  const canAct = actionsRemaining > 0 && (state.phase === 'preparation' || state.phase === 'offseason');
+
+  const divCount = Math.max(
+    4,
+    Object.values(state.schools).filter((s) => s.divisionId === school.divisionId).length
+  );
+  const hasCrisis = Boolean(school.financialCrisis && !school.financialCrisis.settled);
+  const hasDeficit = school.budget < 0;
+  const bottomHalf = school.lastRank > Math.ceil(divCount * 0.5);
+  const bottomThird = school.lastRank >= Math.max(3, Math.ceil(divCount * 0.7));
+  const isRelegated = school.lastSeasonMovement === 'relegated';
+  const supportPct = board.deliberativeCouncil.governmentSupportPct;
+
+  const canRejectAccounts = hasCrisis || hasDeficit || bottomHalf || supportPct <= 56;
+  const rejectAccountsReason = canRejectAccounts
+    ? undefined
+    : 'Disponível de forma reativa quando houver déficit, crise financeira, apoio ≤ 56% ou queda na tabela.';
+
+  const canMotionImpeachment =
+    isRelegated ||
+    hasCrisis ||
+    (hasDeficit && bottomThird) ||
+    supportPct <= 46;
+  const motionImpeachmentReason = canMotionImpeachment
+    ? undefined
+    : 'Exige crise real (rebaixamento, crise financeira, déficit severo ou apoio do Conselho ≤ 46%).';
+
+  return {
+    canAct,
+    actionsRemaining,
+    usedThisYear,
+    canRejectAccounts,
+    rejectAccountsReason,
+    canMotionImpeachment,
+    motionImpeachmentReason,
+  };
+}
+
+/**
+ * Executa uma ação de Voz e Voto do jogador enquanto ex-presidente com assento
+ * no Conselho Deliberativo (oposição institucional / fiscalização reativa).
+ */
+export function performPlayerCouncilOppositionAction(
+  state: GameState,
+  schoolId: string,
+  action: FormerPresidentOppositionActionType
+): { nextState: GameState; ok: boolean; message: string } {
+  const school = state.schools[schoolId];
+  if (!school) return { nextState: state, ok: false, message: 'Escola não encontrada.' };
+
+  const div = state.divisions[school.divisionId];
+  const board: SchoolInternalBoard = school.internalBoard
+    ? structuredClone(school.internalBoard)
+    : buildInitialSchoolBoard(school, div, state.year);
+  const seat = board.deliberativeCouncil.formerPresidentSeat;
+  const avail = getPlayerCouncilOppositionAvailability(state, schoolId);
+
+  if (!seat || !seat.isPlayer || !state.presidency?.councilOppositionMode) {
+    return {
+      nextState: state,
+      ok: false,
+      message: 'Você não ocupa assento ativo de oposição no Conselho Deliberativo desta escola.',
+    };
+  }
+  if (state.presidency.councilElectionPending) {
+    return {
+      nextState: state,
+      ok: false,
+      message: 'Decida sua candidatura na Eleição do Conselho antes de realizar novas ações.',
+    };
+  }
+  if (!avail.canAct) {
+    return {
+      nextState: state,
+      ok: false,
+      message: `Você já utilizou suas ${MAX_OPPOSITION_ACTIONS_PER_SEASON} ações de voz e voto nesta temporada.`,
+    };
+  }
+  if (avail.usedThisYear.includes(action)) {
+    return {
+      nextState: state,
+      ok: false,
+      message: 'Esta ação institucional já foi realizada nesta temporada.',
+    };
+  }
+  if (action === 'fiscal_vote_reject_accounts' && !avail.canRejectAccounts) {
+    return {
+      nextState: state,
+      ok: false,
+      message: avail.rejectAccountsReason ?? 'Não há indícios financeiros ou esportivos para rejeição das contas.',
+    };
+  }
+  if (action === 'motion_impeachment_pressure' && !avail.canMotionImpeachment) {
+    return {
+      nextState: state,
+      ok: false,
+      message: avail.motionImpeachmentReason ?? 'Sem gatilho de crise para protocolar moção de impeachment.',
+    };
+  }
+
+  const co = board.deliberativeCouncil;
+  const divCount = Math.max(
+    4,
+    Object.values(state.schools).filter((s) => s.divisionId === school.divisionId).length
+  );
+  const sittingPres = school.presidentName || 'Diretoria Atual';
+  let message = '';
+  let newsItem: MarketNewsItem | null = null;
+
+  if (action === 'fiscal_vote_approve_caveats') {
+    co.fiscalRigor = clamp(co.fiscalRigor + 4, 50, 98);
+    co.governmentSupportPct = clamp(co.governmentSupportPct - 2, 20, 95);
+    seat.oppositionInfluence = clamp(seat.oppositionInfluence + 4, 24, 95);
+    seat.fiscalPressure = clamp(seat.fiscalPressure + 2, 4, 22);
+    seat.lastStatement = `Votou as contas de ${state.year} com ressalvas técnicas, exigindo detalhamento de gastos de barracão de ${sittingPres}.`;
+    co.lastResolution = `Conselho aprovou parecer orçamentário de ${state.year} com ressalvas fiscais protocoladas pelo ex-presidente ${seat.personName}.`;
+    message = `Voto registrado com ressalvas: rigor fiscal subiu para ${co.fiscalRigor} e sua influência no Conselho foi a ${seat.oppositionInfluence}.`;
+  } else if (action === 'fiscal_vote_reject_accounts') {
+    co.fiscalRigor = clamp(co.fiscalRigor + 7, 50, 98);
+    co.governmentSupportPct = clamp(co.governmentSupportPct - 6, 20, 95);
+    seat.oppositionInfluence = clamp(seat.oppositionInfluence + 7, 24, 95);
+    seat.fiscalPressure = clamp(seat.fiscalPressure + 4, 4, 22);
+    seat.posture = co.governmentSupportPct <= 48 ? 'oposicao_ofensiva' : 'cobranca_ativa';
+    seat.auditsTriggered += 1;
+    seat.lastStatement = `Votou CONTRA a aprovação das contas de ${state.year} e abriu auditoria formal sobre o orçamento de ${sittingPres}.`;
+    co.lastResolution = `Parecer contrário de ${seat.personName} abriu auditoria fiscal em ${state.year} — apoio da gestão recuou para ${co.governmentSupportPct}%.`;
+    message = `Voto contrário registrado e auditoria fiscal aberta! Apoio de ${sittingPres} caiu para ${co.governmentSupportPct}% e rigor fiscal subiu para ${co.fiscalRigor}.`;
+    newsItem = {
+      id: `news_pl_fp_reject_${state.year}_${school.id}_${Date.now()}`,
+      year: state.year,
+      city: school.city,
+      type: 'regulation',
+      headline: `Auditoria na ${school.shortName}: ex-presidente ${seat.personName} vota contra contas da gestão`,
+      detail: seat.lastStatement,
+    };
+  } else if (action === 'floor_speech_oversight') {
+    const isStruggling = school.budget < 0 || Boolean(school.financialCrisis && !school.financialCrisis.settled) || school.lastRank > Math.ceil(divCount * 0.55);
+    const supportHit = isStruggling ? 5 : 2;
+    co.governmentSupportPct = clamp(co.governmentSupportPct - supportHit, 20, 95);
+    co.fiscalRigor = clamp(co.fiscalRigor + 2, 50, 98);
+    seat.oppositionInfluence = clamp(seat.oppositionInfluence + 6, 24, 95);
+    if (isStruggling && seat.posture === 'fiscalizacao_tecnica') {
+      seat.posture = 'cobranca_ativa';
+    }
+    seat.lastStatement = isStruggling
+      ? `Usou a tribuna do Conselho em ${state.year} para cobrar transparência, equilíbrio de caixa e reação na avenida de ${sittingPres}.`
+      : `Usou a voz no Conselho em ${state.year} para fiscalizar metas do barracão e lembrar o compromisso com a comunidade.`;
+    co.lastResolution = `Pronunciamento de ${seat.personName} na tribuna repercutiu entre conselheiros (apoio à gestão em ${co.governmentSupportPct}%).`;
+    message = `Pronunciamento na tribuna registrado! Influência opositora subiu para ${seat.oppositionInfluence} e apoio da gestão foi a ${co.governmentSupportPct}%.`;
+    newsItem = {
+      id: `news_pl_fp_speech_${state.year}_${school.id}_${Date.now()}`,
+      year: state.year,
+      city: school.city,
+      type: 'regulation',
+      headline: `Voz na plenária da ${school.shortName}: ${seat.personName} cobra diretoria de ${sittingPres}`,
+      detail: seat.lastStatement,
+    };
+  } else if (action === 'motion_impeachment_pressure') {
+    co.fiscalRigor = clamp(co.fiscalRigor + 6, 50, 98);
+    co.governmentSupportPct = clamp(co.governmentSupportPct - 11, 18, 95);
+    seat.oppositionInfluence = clamp(seat.oppositionInfluence + 8, 24, 95);
+    seat.fiscalPressure = clamp(seat.fiscalPressure + 5, 4, 22);
+    seat.posture = 'oposicao_ofensiva';
+    seat.impeachmentMotionYear = state.year;
+    seat.auditsTriggered += 1;
+    seat.lastStatement = `Protocolou moção formal de auditoria e pressão por impeachment contra ${sittingPres} no Conselho em ${state.year}.`;
+    co.lastResolution = `Alta tensão política: moção de impeachment protocolada por ${seat.personName} derrubou a base aliada para ${co.governmentSupportPct}%.`;
+    message = `Moção de impeachment protocolada no Conselho! A pressão sobre ${sittingPres} disparou (apoio caiu para ${co.governmentSupportPct}%).`;
+    newsItem = {
+      id: `news_pl_fp_imp_${state.year}_${school.id}_${Date.now()}`,
+      year: state.year,
+      city: school.city,
+      type: 'regulation',
+      headline: `Crise na ${school.shortName}: ex-presidente ${seat.personName} protocola moção de impeachment!`,
+      detail: `Diante do desgaste da gestão de ${sittingPres}, ${seat.personName} articulou a bancada opositora no Conselho Deliberativo.`,
+    };
+  } else {
+    // build_council_base
+    seat.oppositionInfluence = clamp(seat.oppositionInfluence + 9, 24, 95);
+    seat.lastStatement = `Reuniu sócios, velha guarda e conselheiros em ${state.year} para consolidar base visando a eleição do Conselho de ${seat.expiresAtElectionYear}.`;
+    message = `Articulação concluída! Sua influência política no Conselho subiu para ${seat.oppositionInfluence}/100.`;
+  }
+
+  co.stance = deriveCouncilStance(co.governmentSupportPct);
+  seat.lastActionYear = state.year;
+  seat.actionsUsedThisYear = [...avail.usedThisYear, action];
+  seat.councilReelectionOddsPct = computeFormerPresidentCouncilOdds(seat, school, divCount);
+  board.chronicle = [`${state.year}: [Oposição · ${seat.personName}] ${seat.lastStatement}`, ...board.chronicle].slice(0, 10);
+  board.governanceHealth = computeBoardGovernanceHealth(board);
+
+  return {
+    nextState: {
+      ...state,
+      schools: {
+        ...state.schools,
+        [schoolId]: {
+          ...school,
+          internalBoard: board,
+        },
+      },
+      news: newsItem ? [newsItem, ...state.news].slice(0, 60) : state.news,
+      lastSavedAt: new Date().toISOString(),
+    },
+    ok: true,
+    message,
+  };
+}
+

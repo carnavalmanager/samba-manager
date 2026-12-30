@@ -26,6 +26,7 @@ import {
 import { getSchoolInfluence, getSchoolPresidentName } from './council';
 import { getEconomyState } from './economy';
 import { canPlayerActInDivision } from './governance';
+import { getAltaCupulaProtectedSchoolIds } from './altaCupula';
 import { formatCurrency, rankDivisionResults } from './scoring';
 
 /** Mês limite oficial para quitação da caixinha da liga (6 = Agosto, abertura do barracão). */
@@ -50,12 +51,17 @@ export interface CaixinhaAdjustmentMeta {
   isAdjustmentYear: boolean;
 }
 
+/** Teto de ciclos compostos efetivos para manter o multiplicador equilibrado e finito em jogos infinitos (~2,58x). */
+export const CAIXINHA_MAX_EFFECTIVE_CYCLE = 14;
+
 export function getCaixinhaAdjustmentMeta(year: number): CaixinhaAdjustmentMeta {
   const elapsed = Math.max(0, year - CAIXINHA_BASE_YEAR);
   const cycle = Math.floor(elapsed / CAIXINHA_ADJUSTMENT_INTERVAL_YEARS);
-  const multiplier = Number(Math.pow(1 + CAIXINHA_ADJUSTMENT_RATE, cycle).toFixed(4));
+  const effectiveCycle = Math.min(cycle, CAIXINHA_MAX_EFFECTIVE_CYCLE);
+  const prevEffectiveCycle = Math.min(Math.max(0, cycle - 1), CAIXINHA_MAX_EFFECTIVE_CYCLE);
+  const multiplier = Number(Math.pow(1 + CAIXINHA_ADJUSTMENT_RATE, effectiveCycle).toFixed(4));
   const previousMultiplier =
-    cycle > 0 ? Number(Math.pow(1 + CAIXINHA_ADJUSTMENT_RATE, cycle - 1).toFixed(4)) : 1;
+    cycle > 0 ? Number(Math.pow(1 + CAIXINHA_ADJUSTMENT_RATE, prevEffectiveCycle).toFixed(4)) : 1;
   const lastAdjustmentYear =
     cycle > 0 ? CAIXINHA_BASE_YEAR + cycle * CAIXINHA_ADJUSTMENT_INTERVAL_YEARS : undefined;
   const nextAdjustmentYear =
@@ -353,11 +359,16 @@ export function paySchoolCaixinha(
   const state = ensureDivisionFundsState(rawState);
   const school = state.schools[schoolId];
   if (!school) return { nextState: state, ok: false, message: 'Escola não encontrada.' };
-  if (!state.directorMode && (state.playerRole === 'carnavalesco' || state.playerSchoolId !== schoolId)) {
+  if (
+    !state.directorMode &&
+    (state.playerRole === 'carnavalesco' ||
+      state.playerSchoolId !== schoolId ||
+      Boolean(state.presidency?.councilOppositionMode))
+  ) {
     return {
       nextState: state,
       ok: false,
-      message: 'Apenas a presidência da própria escola pode movimentar a caixinha desta agremiação.',
+      message: 'Apenas a presidência em exercício da própria escola pode movimentar a caixinha desta agremiação.',
     };
   }
 
@@ -493,9 +504,16 @@ export function processMonthlyCaixinha(
   const notes: string[] = [];
 
   const playerManagedId =
-    !state.directorMode && state.playerRole !== 'carnavalesco' ? state.playerSchoolId : null;
+    !state.directorMode &&
+    state.playerRole !== 'carnavalesco' &&
+    !state.presidency?.councilOppositionMode
+      ? state.playerSchoolId
+      : null;
   const carnavalescoSchoolId =
-    !state.directorMode && state.playerRole === 'carnavalesco' ? state.playerSchoolId : null;
+    !state.directorMode &&
+    (state.playerRole === 'carnavalesco' || Boolean(state.presidency?.councilOppositionMode))
+      ? state.playerSchoolId
+      : null;
   const deadlinePassed = forceCloseAll || monthIndex > CAIXINHA_DUE_MONTH;
 
   for (const divId of Object.keys(state.divisions) as DivisionId[]) {
@@ -1110,7 +1128,8 @@ export function applyGroupSizeDecisionToDivisions(
           upperRes,
           updatedUpperDiv.regulation,
           updatedUpperDiv.city,
-          updatedUpperDiv.tier === 1
+          updatedUpperDiv.tier === 1,
+          getAltaCupulaProtectedSchoolIds(state, divisionId)
         );
       }
       const lowerRes = nextCurrentResults[lowerDivId];
@@ -1119,7 +1138,8 @@ export function applyGroupSizeDecisionToDivisions(
           lowerRes,
           updatedLowerDiv.regulation,
           updatedLowerDiv.city,
-          updatedLowerDiv.tier === 1
+          updatedLowerDiv.tier === 1,
+          getAltaCupulaProtectedSchoolIds(state, lowerDivId)
         );
       }
     }
@@ -1187,7 +1207,8 @@ export function applyGroupSizeDecisionToDivisions(
           upperRes,
           updatedUpperDiv.regulation,
           updatedUpperDiv.city,
-          updatedUpperDiv.tier === 1
+          updatedUpperDiv.tier === 1,
+          getAltaCupulaProtectedSchoolIds(state, divisionId)
         );
       }
       const lowerRes = nextCurrentResults[lowerDivId];
@@ -1196,7 +1217,8 @@ export function applyGroupSizeDecisionToDivisions(
           lowerRes,
           restoredLowerDiv.regulation,
           restoredLowerDiv.city,
-          restoredLowerDiv.tier === 1
+          restoredLowerDiv.tier === 1,
+          getAltaCupulaProtectedSchoolIds(state, lowerDivId)
         );
       }
     }
@@ -1252,7 +1274,8 @@ export function applyGroupSizeDecisionToDivisions(
           upperRes,
           updatedUpperDiv.regulation,
           updatedUpperDiv.city,
-          updatedUpperDiv.tier === 1
+          updatedUpperDiv.tier === 1,
+          getAltaCupulaProtectedSchoolIds(state, divisionId)
         );
       }
       if (lowerDivId && nextCurrentResults[lowerDivId]?.length) {
@@ -1260,7 +1283,8 @@ export function applyGroupSizeDecisionToDivisions(
           nextCurrentResults[lowerDivId]!,
           nextDivisions[lowerDivId].regulation,
           nextDivisions[lowerDivId].city,
-          nextDivisions[lowerDivId].tier === 1
+          nextDivisions[lowerDivId].tier === 1,
+          getAltaCupulaProtectedSchoolIds(state, lowerDivId)
         );
       }
     }

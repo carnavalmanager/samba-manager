@@ -16,6 +16,7 @@ import {
   Play,
   PlayCircle,
   Save,
+  Sliders,
   Trophy,
   Users,
   X,
@@ -26,6 +27,7 @@ import {
   DivisionId,
   DivisionRegulation,
   EnredoOption,
+  FormerPresidentOppositionActionType,
   GameState,
   LeagueId,
   MspbAcademyMethodology,
@@ -83,6 +85,7 @@ import {
 } from './engine/season';
 import {
   PlayerBoardActionType,
+  performPlayerCouncilOppositionAction,
   performPlayerSchoolBoardAction,
 } from './engine/schoolBoard';
 import {
@@ -99,9 +102,15 @@ import {
 } from './engine/council';
 import {
   type PlayerHoldingAction,
+  getDivisionHoldingMemberIds,
   performPlayerHoldingAction,
   runMonthlyHoldingPulseAI,
 } from './engine/holding';
+import {
+  countActiveAltaCupulaRules,
+  countConfiguredAltaCupulaRules,
+  reapplyAltaCupulaToOpenApuracao,
+} from './engine/altaCupula';
 import {
   ensureDivisionFundsState,
   paySchoolCaixinha,
@@ -136,11 +145,14 @@ import {
   canCarnavalescoLeaveSchool,
   canSchoolRequestCarnavalescoRenewal,
   createPresidency,
+  detachPlayerFromFormerPresidentSeat,
   ensureCareerState,
   evaluateCareerAfterSeason,
   evaluateCarnavalescoEnredoObligation,
   getEffectivePlayerRole,
+  isPlayerInCouncilOpposition,
   resolveImpeachmentVote,
+  resolvePlayerCouncilElection,
   resolveSchoolElection,
   respondToCarnavalescoRenewalOffer,
   updateCarnavalescoBarracaoPlan,
@@ -189,6 +201,7 @@ import {
 import { SchoolsDirectoryView } from './components/SchoolsDirectoryView';
 import { type FoundSchoolInput } from './components/FoundSchoolModal';
 import { SchoolSelectScreen } from './components/SchoolSelectScreen';
+import { PreGameEditorModal } from './components/PreGameEditorModal';
 import { TrophyRoomView } from './components/TrophyRoomView';
 import { YoutubeSambaRankingView } from './components/YoutubeSambaRankingView';
 
@@ -259,6 +272,7 @@ export default function App() {
   const [inspectedSchoolId, setInspectedSchoolId] = useState<string | null>(null);
   const [quickInspectSchoolId, setQuickInspectSchoolId] = useState<string | null>(null);
   const [inspectedCarnavalescoId, setInspectedCarnavalescoId] = useState<string | null>(null);
+  const [inGameEditorOpen, setInGameEditorOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
@@ -271,29 +285,105 @@ export default function App() {
 
   const normalizeLoadedGameState = useCallback((raw: GameState): GameState => {
     const base = createInitialGameState();
+    const REMOVED_SCHOOL_IDS = new Set(['sp_valenca_perus', 'sp_unidos_parque_bristol']);
+    const LEGACY_FOUNDED_YEARS: Record<string, number> = {
+      sp_so_vou: 1978,
+      sp_leoes_zona_oeste: 1994,
+      sp_primeira_aclimacao: 1975,
+      sp_raizes_samba: 2016,
+      sp_paulistano_gloria: 1957,
+    };
+    const hadRemovedSchools = Object.keys(raw.schools ?? {}).some((id) =>
+      REMOVED_SCHOOL_IDS.has(id)
+    );
+
     const mergedDivisions = { ...base.divisions };
     for (const [divId, div] of Object.entries(raw.divisions ?? {})) {
       const key = divId as DivisionId;
       const baseDiv = base.divisions[key];
+      const cleanedParadeOrder = Array.isArray(div.paradeOrder)
+        ? div.paradeOrder.filter((id) => !REMOVED_SCHOOL_IDS.has(id))
+        : (baseDiv?.paradeOrder ?? []);
       mergedDivisions[key] = baseDiv
         ? {
             ...baseDiv,
             ...div,
+            paradeOrder: cleanedParadeOrder,
             regulation: { ...baseDiv.regulation, ...(div.regulation ?? {}) },
           }
-        : div;
+        : {
+            ...div,
+            paradeOrder: cleanedParadeOrder,
+          };
+    }
+
+    if (
+      hadRemovedSchools &&
+      mergedDivisions.SP_BAIRROS_2 &&
+      mergedDivisions.SP_BAIRROS_2.regulation.targetSchoolCount === 18
+    ) {
+      mergedDivisions.SP_BAIRROS_2 = {
+        ...mergedDivisions.SP_BAIRROS_2,
+        regulation: {
+          ...mergedDivisions.SP_BAIRROS_2.regulation,
+          targetSchoolCount: base.divisions.SP_BAIRROS_2.regulation.targetSchoolCount,
+        },
+      };
     }
 
     const mergedSchools: Record<string, School> = {};
     for (const [sId, s] of Object.entries(raw.schools ?? {})) {
+      if (REMOVED_SCHOOL_IDS.has(sId)) continue;
       const baseSchool = base.schools[sId];
       const basePrep: Partial<School['preparation']> = baseSchool?.preparation ?? {};
       const rawPrep: Partial<School['preparation']> = s.preparation ?? {};
+      const isLegacyAlegria = sId === 'rj_alegria_zs';
+      const isLegacyPaulistanoGloria = sId === 'sp_paulistano_gloria';
+      const migratedName =
+        isLegacyAlegria && s.name === 'Alegria da Zona Sul' && baseSchool
+          ? baseSchool.name
+          : isLegacyPaulistanoGloria && s.name === 'Paulistano da Glória' && baseSchool
+            ? baseSchool.name
+            : s.name;
+      const migratedShortName =
+        isLegacyAlegria && s.shortName === 'Alegria Z. Sul' && baseSchool
+          ? baseSchool.shortName
+          : isLegacyPaulistanoGloria && s.shortName === 'Paulistano Glória' && baseSchool
+            ? baseSchool.shortName
+            : s.shortName;
+      const migratedFoundedYear =
+        baseSchool && LEGACY_FOUNDED_YEARS[sId] === s.foundedYear
+          ? baseSchool.foundedYear
+          : s.foundedYear;
+      const isLegacyPaulistanoColors =
+        isLegacyPaulistanoGloria &&
+        Array.isArray(s.colors) &&
+        s.colors.length === 3 &&
+        s.colors[0] === '#0052A5' &&
+        s.colors[1] === '#FFFFFF' &&
+        s.colors[2] === '#D4AF37';
+      const migratedColors =
+        isLegacyPaulistanoColors && baseSchool ? baseSchool.colors : s.colors;
+      const hasOfficialLocalCrest = Boolean(
+        baseSchool?.emblemUrl && baseSchool.emblemUrl.startsWith('/assets/aistudio/')
+      );
+      const isCustomUploadedCrest =
+        typeof s.emblemUrl === 'string' && s.emblemUrl.startsWith('data:');
+      const resolvedEmblemUrl =
+        hasOfficialLocalCrest && !isCustomUploadedCrest
+          ? baseSchool?.emblemUrl
+          : s.emblemUrl || baseSchool?.emblemUrl;
       mergedSchools[sId] = {
         ...(baseSchool ?? {}),
         ...s,
-        emblemUrl: s.emblemUrl || baseSchool?.emblemUrl,
-        rivals: Array.isArray(s.rivals) ? s.rivals : (baseSchool?.rivals ?? []),
+        name: migratedName,
+        shortName: migratedShortName,
+        foundedYear: migratedFoundedYear,
+        colors: migratedColors,
+        emblemUrl: resolvedEmblemUrl,
+        rivals: (Array.isArray(s.rivals) ? s.rivals : (baseSchool?.rivals ?? [])).filter(
+          (id) => !REMOVED_SCHOOL_IDS.has(id)
+        ),
         preparation: {
           enredo: rawPrep.enredo ?? basePrep.enredo ?? null,
           samba: rawPrep.samba ?? basePrep.samba ?? null,
@@ -320,15 +410,99 @@ export default function App() {
       }
     }
 
+    // Em saves ainda na 1ª temporada (antes de qualquer apuração), move Unidos da Ponte para a Série Ouro
+    const isFreshInitialSave =
+      raw.year === base.year &&
+      raw.phase === 'preparation' &&
+      (!Array.isArray(raw.history) || raw.history.length === 0);
+    if (isFreshInitialSave && mergedSchools.rj_unidos_ponte?.divisionId === 'RJ_BRONZE') {
+      const basePonte = base.schools.rj_unidos_ponte;
+      mergedSchools.rj_unidos_ponte = {
+        ...mergedSchools.rj_unidos_ponte,
+        divisionId: 'RJ_OURO',
+        prestige: Math.max(mergedSchools.rj_unidos_ponte.prestige, basePonte?.prestige ?? 65),
+        community: Math.max(mergedSchools.rj_unidos_ponte.community, basePonte?.community ?? 73),
+        annualRevenue: Math.max(
+          mergedSchools.rj_unidos_ponte.annualRevenue,
+          basePonte?.annualRevenue ?? mergedSchools.rj_unidos_ponte.annualRevenue
+        ),
+        budget: Math.max(
+          mergedSchools.rj_unidos_ponte.budget,
+          basePonte?.budget ?? mergedSchools.rj_unidos_ponte.budget
+        ),
+      };
+      if (mergedDivisions.RJ_BRONZE) {
+        mergedDivisions.RJ_BRONZE = {
+          ...mergedDivisions.RJ_BRONZE,
+          paradeOrder: mergedDivisions.RJ_BRONZE.paradeOrder.filter((id) => id !== 'rj_unidos_ponte'),
+          regulation: {
+            ...mergedDivisions.RJ_BRONZE.regulation,
+            targetSchoolCount: base.divisions.RJ_BRONZE.regulation.targetSchoolCount,
+          },
+        };
+      }
+      if (mergedDivisions.RJ_OURO) {
+        const ouroOrder = mergedDivisions.RJ_OURO.paradeOrder.includes('rj_unidos_ponte')
+          ? mergedDivisions.RJ_OURO.paradeOrder
+          : [...mergedDivisions.RJ_OURO.paradeOrder, 'rj_unidos_ponte'];
+        mergedDivisions.RJ_OURO = {
+          ...mergedDivisions.RJ_OURO,
+          paradeOrder: ouroOrder,
+          regulation: {
+            ...mergedDivisions.RJ_OURO.regulation,
+            targetSchoolCount: base.divisions.RJ_OURO.regulation.targetSchoolCount,
+          },
+        };
+      }
+    }
+
     const mergedProfessionals: Record<string, Professional> =
       raw.professionals && typeof raw.professionals === 'object'
         ? { ...raw.professionals }
         : { ...base.professionals };
+    for (const [pId, pro] of Object.entries(mergedProfessionals)) {
+      if (pro.schoolId && REMOVED_SCHOOL_IDS.has(pro.schoolId)) {
+        delete mergedProfessionals[pId];
+      }
+    }
     if (newlyAddedSchoolIds.size > 0) {
       for (const [pId, basePro] of Object.entries(base.professionals)) {
         if (!mergedProfessionals[pId] && basePro.schoolId && newlyAddedSchoolIds.has(basePro.schoolId)) {
           mergedProfessionals[pId] = structuredClone(basePro);
         }
+      }
+      const touchedDivs = new Set<DivisionId>();
+      for (const newSchoolId of newlyAddedSchoolIds) {
+        const sc = mergedSchools[newSchoolId];
+        if (!sc) continue;
+        const div = mergedDivisions[sc.divisionId];
+        if (!div) continue;
+        if (!div.paradeOrder.includes(newSchoolId)) {
+          mergedDivisions[sc.divisionId] = {
+            ...div,
+            paradeOrder: [...div.paradeOrder, newSchoolId],
+          };
+        }
+        touchedDivs.add(sc.divisionId);
+      }
+      for (const divId of touchedDivs) {
+        const div = mergedDivisions[divId];
+        const baseDiv = base.divisions[divId];
+        if (!div || !baseDiv) continue;
+        mergedDivisions[divId] = {
+          ...div,
+          regulation: {
+            ...div.regulation,
+            targetSchoolCount: Math.max(
+              div.regulation.targetSchoolCount,
+              baseDiv.regulation.targetSchoolCount
+            ),
+            paradeNights:
+              div.regulation.paradeNights >= baseDiv.regulation.paradeNights
+                ? div.regulation.paradeNights
+                : baseDiv.regulation.paradeNights,
+          },
+        };
       }
     }
     for (const [pId, basePro] of Object.entries(base.professionals)) {
@@ -336,6 +510,42 @@ export default function App() {
         mergedProfessionals[pId] = structuredClone(basePro);
       }
     }
+
+    const cleanedCurrentResults: GameState['currentResults'] = {};
+    for (const [divId, results] of Object.entries(raw.currentResults ?? {})) {
+      if (!Array.isArray(results)) continue;
+      cleanedCurrentResults[divId as DivisionId] = results.filter(
+        (res) => !REMOVED_SCHOOL_IDS.has(res.schoolId)
+      );
+    }
+
+    const cleanedAltaCupulaMod = raw.altaCupulaMod
+      ? {
+          ...raw.altaCupulaMod,
+          divisions: Object.fromEntries(
+            Object.entries(raw.altaCupulaMod.divisions ?? {}).map(([divId, cfg]) => [
+              divId,
+              cfg
+                ? {
+                    ...cfg,
+                    relegationShield: {
+                      ...cfg.relegationShield,
+                      schoolIds: (cfg.relegationShield?.schoolIds ?? []).filter(
+                        (id) => !REMOVED_SCHOOL_IDS.has(id)
+                      ),
+                    },
+                    topSixRotation: {
+                      ...cfg.topSixRotation,
+                      schoolIds: (cfg.topSixRotation?.schoolIds ?? []).filter(
+                        (id) => !REMOVED_SCHOOL_IDS.has(id)
+                      ),
+                    },
+                  }
+                : cfg,
+            ])
+          ),
+        }
+      : undefined;
 
     const hydratedRaw: GameState = {
       ...base,
@@ -358,7 +568,8 @@ export default function App() {
       divisions: mergedDivisions,
       schools: mergedSchools,
       professionals: mergedProfessionals,
-      currentResults: raw.currentResults ?? {},
+      currentResults: cleanedCurrentResults,
+      ...(cleanedAltaCupulaMod ? { altaCupulaMod: cleanedAltaCupulaMod } : {}),
       history: Array.isArray(raw.history) ? raw.history : [],
       news: Array.isArray(raw.news) ? raw.news : [],
       interLeagueAccords: Array.isArray(raw.interLeagueAccords) ? raw.interLeagueAccords : [],
@@ -493,7 +704,10 @@ export default function App() {
       const target = prev.schools[schoolId];
       if (!target) return prev;
       const div = prev.divisions[target.divisionId];
-      const nextSchools = { ...prev.schools };
+      const nextSchools =
+        prev.playerSchoolId && prev.playerSchoolId !== schoolId
+          ? detachPlayerFromFormerPresidentSeat(prev.schools, prev.playerSchoolId)
+          : { ...prev.schools };
 
       // Se é primeira escolha / troca na fase de preparação e ainda está com prep auto da CPU,
       // libera enredo/samba/barracão com um avanço inicial confortável para o jogador comandar!
@@ -1548,8 +1762,27 @@ export default function App() {
         )
       )
     );
-    setState(normalized);
-    notify('Alterações do Editor Completo aplicadas!');
+    const { nextState: finalState, recalibratedDivisions } = reapplyAltaCupulaToOpenApuracao(
+      normalized,
+      getDivisionHoldingMemberIds
+    );
+    setState(finalState);
+
+    const activeAltaCount = countActiveAltaCupulaRules(finalState.altaCupulaMod, finalState.year);
+    const configuredAltaCount = countConfiguredAltaCupulaRules(finalState.altaCupulaMod);
+    if (finalState.altaCupulaMod?.enabled) {
+      const recalibNote =
+        recalibratedDivisions > 0 ? ' Envelopes em aberto da apuração atualizados!' : '';
+      notify(
+        `Alterações aplicadas! Mod Alta Cúpula ATIVO (${activeAltaCount} ${activeAltaCount === 1 ? 'regra vigente' : 'regras vigentes'} em ${finalState.year}).${recalibNote}`
+      );
+    } else if (configuredAltaCount > 0) {
+      notify(
+        `Alterações aplicadas! Aviso: o Mod Alta Cúpula tem ${configuredAltaCount} ${configuredAltaCount === 1 ? 'regra configurada' : 'regras configuradas'}, mas está DESATIVADO — clique no botão mestre do mod para ativar.`
+      );
+    } else {
+      notify('Alterações do Editor Completo aplicadas!');
+    }
   };
 
   const handleUpgradeInfra = (schoolId: string, kind: 'barracao' | 'quadra' | 'socio') => {
@@ -1564,6 +1797,18 @@ export default function App() {
     preferredProfile?: string
   ) => {
     const res = performPlayerSchoolBoardAction(state, schoolId, action, preferredProfile);
+    if (res.ok) {
+      setState(res.nextState);
+    }
+    notify(res.message);
+    return { ok: res.ok, message: res.message };
+  };
+
+  const handleCouncilOppositionAction = (
+    schoolId: string,
+    action: FormerPresidentOppositionActionType
+  ) => {
+    const res = performPlayerCouncilOppositionAction(state, schoolId, action);
     if (res.ok) {
       setState(res.nextState);
     }
@@ -1703,6 +1948,11 @@ export default function App() {
     } else if (next.playerRole === 'president' && next.presidency?.electionPending) {
       setActiveTab('dashboard');
       notify(`Carnaval ${state.year} encerrado! Eleição presidencial aberta na sua escola.`);
+    } else if (next.playerRole === 'president' && next.presidency?.councilElectionPending) {
+      setActiveTab('dashboard');
+      notify(
+        `Carnaval ${state.year} encerrado! Eleição do Conselho Deliberativo aberta: decida se concorrerá para manter seu assento.`
+      );
     } else if (
       next.playerRole === 'carnavalesco' &&
       next.carnavalescoCareer?.isDismissed
@@ -1821,7 +2071,14 @@ export default function App() {
         notify('Resolva a eleição presidencial da sua escola antes de avançar o ano.');
         return;
       }
-      if (state.presidency.canChangeSchool) {
+      if (state.presidency.councilElectionPending) {
+        setActiveTab('dashboard');
+        notify(
+          'Decida sua candidatura ao Conselho Deliberativo antes de iniciar a próxima temporada.'
+        );
+        return;
+      }
+      if (state.presidency.canChangeSchool && !state.presidency.councilOppositionMode) {
         setShowSelectScreen(true);
         notify('Escolha uma nova agremiação antes de iniciar a próxima temporada.');
         return;
@@ -1860,6 +2117,7 @@ export default function App() {
     const { nextState, event } = resolveSchoolElection(state, runForReelection);
     if (event && state.playerSchoolId && state.schools[state.playerSchoolId]) {
       const sc = state.schools[state.playerSchoolId];
+      const nextSchool = nextState.schools[state.playerSchoolId];
       const reason = event.type === 'election_won' ? ('reelection' as const) : ('election' as const);
       const logEntry = {
         id: `chg_player_elec_${Date.now()}_${sc.id}`,
@@ -1871,7 +2129,41 @@ export default function App() {
         type: 'president' as const,
         reason,
         previousName: sc.presidentName,
-        newName: event.type === 'election_won' ? sc.presidentName : 'Nova Diretoria Eleita',
+        newName:
+          event.type === 'election_won'
+            ? sc.presidentName
+            : (nextSchool?.presidentName ?? 'Nova Diretoria Eleita'),
+        summary: event.summary,
+      };
+      setState({
+        ...nextState,
+        changeLog: [logEntry, ...(nextState.changeLog ?? [])].slice(0, 500),
+      });
+      notify(event.summary);
+      return;
+    }
+    setState(nextState);
+    if (event) notify(event.summary);
+  };
+
+  const handleResolveCouncilElection = (runForCouncil: boolean) => {
+    const { nextState, event } = resolvePlayerCouncilElection(state, runForCouncil);
+    if (event && state.playerSchoolId && state.schools[state.playerSchoolId]) {
+      const sc = state.schools[state.playerSchoolId];
+      const logEntry = {
+        id: `chg_player_council_${Date.now()}_${sc.id}`,
+        year: state.year,
+        city: sc.city,
+        divisionId: sc.divisionId,
+        schoolId: sc.id,
+        schoolName: sc.shortName,
+        type: 'president' as const,
+        reason: 'election' as const,
+        previousName: state.presidency?.formerPresidentName ?? sc.presidentName,
+        newName:
+          event.type === 'council_seat_won'
+            ? 'Conselheiro Efetivo'
+            : 'Assento Encerrado no Conselho',
         summary: event.summary,
       };
       setState({
@@ -2117,7 +2409,9 @@ export default function App() {
     notify('Novo jogo iniciado.');
   };
 
-  const canResumeCurrentSchool = hasExistingSave && !state.presidency?.canChangeSchool;
+  const canResumeCurrentSchool =
+    hasExistingSave &&
+    (!state.presidency?.canChangeSchool || Boolean(state.presidency?.councilOppositionMode));
 
   if (showSelectScreen) {
     return (
@@ -2252,7 +2546,7 @@ export default function App() {
   );
 
   const handleGlobalDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (quickInspectSchoolId || inspectedCarnavalescoId || saveModalOpen) return;
+    if (quickInspectSchoolId || inspectedCarnavalescoId || saveModalOpen || inGameEditorOpen) return;
     const target = e.target as HTMLElement | null;
     const foundId = resolveSchoolIdFromDoubleClick(target, state.schools);
     if (foundId && state.schools[foundId]) {
@@ -2294,7 +2588,9 @@ export default function App() {
             <span className="truncate text-[#98A0B3]">
               {effectiveRole === 'carnavalesco'
                 ? `Carnavalesco · OVR ${state.carnavalescoCareer?.overall ?? 80}`
-                : `Presidente · ${state.presidency?.termStartYear ?? state.year}–${state.presidency?.termEndYear ?? state.year + 2}`}
+                : isPlayerInCouncilOpposition(state)
+                  ? `Conselheiro · até ${state.presidency?.councilSeatExpiresYear ?? state.year + 3}`
+                  : `Presidente · ${state.presidency?.termStartYear ?? state.year}–${state.presidency?.termEndYear ?? state.year + 2}`}
             </span>
             <span
               className={`ml-2 shrink-0 font-mono font-semibold tabular-nums ${
@@ -2332,6 +2628,19 @@ export default function App() {
               Escolher Nova Escola
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setInGameEditorOpen(true)}
+            className="flex w-full items-center justify-between gap-2 rounded-lg border border-[#222836] bg-[#10141E] px-3 py-2 text-xs font-medium text-[#C6CBD6] transition-colors hover:border-[#D4AF37]/45 hover:text-[#F2D675] whitespace-nowrap cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Sliders className="h-3.5 w-3.5 shrink-0 text-[#D4AF37]" />
+              <span className="truncate">Editor & Mods</span>
+            </span>
+            {state.altaCupulaMod?.enabled && (
+              <span className="font-mono text-[10px] font-semibold text-emerald-400">ON</span>
+            )}
+          </button>
           <button
             type="button"
             onClick={openSaveAndExitModal}
@@ -2395,7 +2704,9 @@ export default function App() {
                 <span className="truncate text-[#98A0B3]">
                   {effectiveRole === 'carnavalesco'
                     ? `Carnavalesco · OVR ${state.carnavalescoCareer?.overall ?? 80}`
-                    : `Presidente · ${state.presidency?.termStartYear ?? state.year}–${state.presidency?.termEndYear ?? state.year + 2}`}
+                    : isPlayerInCouncilOpposition(state)
+                      ? `Conselheiro · até ${state.presidency?.councilSeatExpiresYear ?? state.year + 3}`
+                      : `Presidente · ${state.presidency?.termStartYear ?? state.year}–${state.presidency?.termEndYear ?? state.year + 2}`}
                 </span>
                 <span
                   className={`ml-2 shrink-0 font-mono font-semibold tabular-nums ${
@@ -2428,6 +2739,22 @@ export default function App() {
                   Escolher Nova Escola
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileNavOpen(false);
+                  setInGameEditorOpen(true);
+                }}
+                className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-lg border border-[#222836] bg-[#10141E] px-3 py-2 text-xs font-medium text-[#C6CBD6] hover:text-[#F2D675] cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <Sliders className="h-3.5 w-3.5 shrink-0 text-[#D4AF37]" />
+                  Editor & Mods
+                </span>
+                {state.altaCupulaMod?.enabled && (
+                  <span className="font-mono text-[10px] font-semibold text-emerald-400">ON</span>
+                )}
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -2604,6 +2931,8 @@ export default function App() {
               onUpdateBarracaoPlan={handleUpdateBarracaoPlan}
               onInspectCarnavalesco={(proId) => setInspectedCarnavalescoId(proId)}
               onBoardAction={handleBoardAction}
+              onCouncilOppositionAction={handleCouncilOppositionAction}
+              onResolveCouncilElection={handleResolveCouncilElection}
             />
           )}
 
@@ -2951,6 +3280,18 @@ export default function App() {
           state={state}
           professional={state.professionals[inspectedCarnavalescoId]}
           onClose={() => setInspectedCarnavalescoId(null)}
+        />
+      )}
+
+      {/* Modal do Editor & Mod Alta Cúpula acessível durante a carreira */}
+      {inGameEditorOpen && (
+        <PreGameEditorModal
+          state={state}
+          initialTab="alta_cupula"
+          isInGame
+          onApplyState={handleApplyEditedState}
+          onResetDefault={() => void handleResetGame()}
+          onClose={() => setInGameEditorOpen(false)}
         />
       )}
 
