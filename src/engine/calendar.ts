@@ -490,7 +490,9 @@ export function advancePreparationMonth(
   ];
 
   const playerSchool =
-    !fundProcessed.directorMode && fundProcessed.playerSchoolId
+    !fundProcessed.directorMode &&
+    !fundProcessed.presidency?.councilOppositionMode &&
+    fundProcessed.playerSchoolId
       ? nextSchools[fundProcessed.playerSchoolId]
       : null;
 

@@ -22,7 +22,11 @@ import {
   Users,
 } from 'lucide-react';
 import { GameState, School } from '../types/carnaval';
-import { type AlmanacParadeRow, buildSchoolAlmanac } from '../data/schoolAlmanac';
+import {
+  type AlmanacParadeRow,
+  buildSchoolAlmanac,
+  formatWikiDivisionLabel,
+} from '../data/schoolAlmanac';
 import { buildSchoolEncyclopedia } from '../data/schoolEncyclopedia';
 import { MSPB_METHODOLOGY_META, MSPB_RANK_LABELS } from '../engine/mspbAcademy';
 import { formatTenths } from '../engine/scoring';
@@ -42,7 +46,7 @@ export function SchoolAlmanacView({ state, school, onBack }: SchoolAlmanacViewPr
   const [retroFilter, setRetroFilter] = useState<RetrospectFilter>('all');
   const [decadeFilter, setDecadeFilter] = useState<string>('all');
   const [retroQuery, setRetroQuery] = useState('');
-  const [sortAsc, setSortAsc] = useState(false);
+  const [sortAsc, setSortAsc] = useState(true);
   const [expandedChronicles, setExpandedChronicles] = useState<Record<string, boolean>>({});
 
   const toggleChronicle = (id: string, defaultOpen: boolean) => {
@@ -97,21 +101,23 @@ export function SchoolAlmanacView({ state, school, onBack }: SchoolAlmanacViewPr
         return (
           String(r.year).includes(q) ||
           r.enredo.toLowerCase().includes(q) ||
+          (r.sambaComposers?.toLowerCase().includes(q) ?? false) ||
           r.divisionLabel.toLowerCase().includes(q) ||
+          (r.shortDivisionLabel?.toLowerCase().includes(q) ?? false) ||
           (r.carnavalesco?.toLowerCase().includes(q) ?? false) ||
           (r.note?.toLowerCase().includes(q) ?? false)
         );
       }
       return true;
     });
-    return sortAsc ? [...list].sort((a, b) => a.year - b.year) : list;
+    return [...list].sort((a, b) => (sortAsc ? a.year - b.year : b.year - a.year));
   }, [almanac.retrospect, decadeFilter, retroFilter, retroQuery, sortAsc]);
 
   const mainTitles = almanac.titles.filter((t) => t.isMainTier);
   const accessTitles = almanac.titles.filter((t) => !t.isMainTier);
 
   const renderStatusText = (row: AlmanacParadeRow) => {
-    if (row.note === 'Temporada em andamento') {
+    if (row.note?.includes('Temporada em andamento')) {
       return <span className="text-[#D4AF37]">Em disputa</span>;
     }
     if (row.status === 'cancelled') {
@@ -122,7 +128,7 @@ export function SchoolAlmanacView({ state, school, onBack }: SchoolAlmanacViewPr
     }
     if (row.status === 'champion') {
       return (
-        <span className="font-semibold text-[#F2D675]">
+        <span className="font-bold text-[#F2D675]">
           {row.tier === 1 ? 'Campeã' : 'Campeã · Acesso'}
         </span>
       );
@@ -134,12 +140,32 @@ export function SchoolAlmanacView({ state, school, onBack }: SchoolAlmanacViewPr
       return <span className="font-semibold text-red-400">Rebaixada</span>;
     }
     if (row.status === 'runner_up') {
-      return <span className="font-medium text-sky-300">Vice-campeã</span>;
+      return <span className="italic text-sky-300">Vice-campeã</span>;
     }
     if (row.status === 'top5') {
-      return <span className="text-[#C6CBD6]">Campeãs / Top 5</span>;
+      return <span className="text-[#C6CBD6]">Campeãs</span>;
     }
-    return <span className="text-[#7B849B]">Mantida</span>;
+    return <span className="text-[#8E96AA]">Mantida</span>;
+  };
+
+  const renderWikiPlacement = (row: AlmanacParadeRow) => {
+    if (row.note?.includes('Temporada em andamento') && row.rank === null) {
+      return <span className="text-[#D4AF37]">Em disputa</span>;
+    }
+    if (row.rank === null) {
+      return <span className="text-[#667085]">—</span>;
+    }
+    if (row.rank === 1) {
+      return <span className="font-bold text-[#F2D675]">Campeã</span>;
+    }
+    if (row.rank === 2) {
+      return <span className="italic text-sky-300">Vice-campeã</span>;
+    }
+    return (
+      <span className={row.status === 'relegated' ? 'font-medium text-red-400' : 'text-[#E7E9F0]'}>
+        {row.rank}º lugar
+      </span>
+    );
   };
 
   return (
@@ -902,7 +928,7 @@ export function SchoolAlmanacView({ state, school, onBack }: SchoolAlmanacViewPr
         </div>
       )}
 
-      {/* ABA 2: RETROSPECTO COMPLETO ANO A ANO */}
+      {/* ABA 2: RETROSPECTO COMPLETO ANO A ANO (GRADE ENCICLOPÉDICA ESTILO WIKIPÉDIA) */}
       {tab === 'retrospect' && (
         <div className="space-y-4">
           <div className="flex flex-col gap-3 rounded-xl border border-[#252B3B] bg-[#11141C] p-4 lg:flex-row lg:items-center lg:justify-between">
@@ -920,7 +946,7 @@ export function SchoolAlmanacView({ state, school, onBack }: SchoolAlmanacViewPr
                   key={f.id}
                   type="button"
                   onClick={() => setRetroFilter(f.id)}
-                  className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     retroFilter === f.id
                       ? 'border-[#D4AF37] bg-[#D4AF37]/12 text-[#F2D675]'
                       : 'border-[#252B3B] bg-[#0B0E14] text-[#98A0B3] hover:text-[#F1EFEA]'
@@ -949,131 +975,251 @@ export function SchoolAlmanacView({ state, school, onBack }: SchoolAlmanacViewPr
               <button
                 type="button"
                 onClick={() => setSortAsc((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#252B3B] bg-[#0B0E14] px-2.5 py-1.5 text-xs text-[#C6CBD6] hover:text-white cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#252B3B] bg-[#0B0E14] px-2.5 py-1.5 text-xs text-[#C6CBD6] hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <ArrowUpDown className="h-3.5 w-3.5" />
-                {sortAsc ? 'Mais antigos' : 'Mais recentes'}
+                {sortAsc ? 'Cronológica (antigo → recente)' : 'Recente → antigo'}
               </button>
 
-              <div className="relative w-full sm:w-56">
+              <div className="relative w-full sm:w-64">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#737B8F]" />
                 <input
                   type="text"
                   value={retroQuery}
                   onChange={(e) => setRetroQuery(e.target.value)}
-                  placeholder="Ano, enredo, carnavalesco..."
+                  placeholder="Ano, enredo, compositor, carnavalesco..."
                   className="w-full rounded-lg border border-[#252B3B] bg-[#0B0E14] py-1.5 pl-8 pr-3 text-xs text-[#F1EFEA] placeholder:text-[#737B8F] focus:border-[#D4AF37] focus:outline-none"
                 />
               </div>
             </div>
           </div>
 
-          <div className="overflow-hidden rounded-xl border border-[#252B3B] bg-[#11141C]">
-            <div className="max-h-[620px] overflow-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="sticky top-0 z-10 bg-[#151924] text-[#98A0B3]">
-                  <tr className="border-b border-[#252B3B]">
-                    <th className="px-4 py-3 font-medium">Ano</th>
-                    <th className="px-3 py-3 font-medium">Grupo / Divisão</th>
-                    <th className="px-3 py-3 text-center font-medium">Colocação</th>
-                    <th className="px-3 py-3 font-medium">Enredo</th>
-                    <th className="px-3 py-3 font-medium">Carnavalesco(a)</th>
-                    <th className="px-3 py-3 text-right font-medium">Nota</th>
-                    <th className="px-4 py-3 text-right font-medium">Situação</th>
+          <div className="overflow-hidden rounded-xl border border-[#2A3142] bg-[#11141C]">
+            <div className="max-h-[680px] overflow-auto">
+              <table className="w-full border-collapse text-center text-xs">
+                <thead className="sticky top-0 z-10 bg-[#181D2B] text-[#D8DCE6]">
+                  <tr>
+                    <th className="min-w-[66px] border border-[#2A3142] px-3 py-2.5 font-semibold whitespace-nowrap">
+                      Ano
+                    </th>
+                    <th className="min-w-[104px] border border-[#2A3142] px-3 py-2.5 font-semibold whitespace-nowrap">
+                      Colocação
+                    </th>
+                    <th className="min-w-[104px] border border-[#2A3142] px-3 py-2.5 font-semibold whitespace-nowrap">
+                      Divisão
+                    </th>
+                    <th className="min-w-[290px] border border-[#2A3142] px-4 py-2.5 font-semibold">
+                      Enredo
+                    </th>
+                    <th className="min-w-[165px] border border-[#2A3142] px-3 py-2.5 font-semibold whitespace-nowrap">
+                      Carnavalesco
+                    </th>
+                    <th className="min-w-[78px] border border-[#2A3142] px-2.5 py-2.5 font-semibold whitespace-nowrap">
+                      Nota
+                    </th>
+                    <th className="min-w-[108px] border border-[#2A3142] px-3 py-2.5 font-semibold whitespace-nowrap">
+                      Situação
+                    </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-white/6">
+                <tbody>
                   {filteredRetrospect.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-4 py-12 text-center text-[#98A0B3]">
-                        Nenhum Carnaval encontrado para os filtros selecionados.
+                      <td colSpan={7} className="border border-white/[0.08] px-4 py-12 text-center">
+                        <p className="text-xs text-[#98A0B3]">
+                          Nenhum Carnaval encontrado para os filtros selecionados.
+                        </p>
+                        {(retroFilter !== 'all' || decadeFilter !== 'all' || retroQuery.trim() !== '') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRetroFilter('all');
+                              setDecadeFilter('all');
+                              setRetroQuery('');
+                            }}
+                            className="mt-3 rounded-md border border-[#252B3B] bg-[#0B0E14] px-3 py-1.5 text-xs font-medium text-[#F2D675] hover:border-[#D4AF37] cursor-pointer"
+                          >
+                            Limpar filtros
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ) : (
-                    filteredRetrospect.map((row) => (
-                      <tr
-                        key={`ret-${row.year}`}
-                        className={
-                          row.rank === 1
-                            ? 'bg-[#D4AF37]/[0.07]'
-                            : row.status === 'relegated'
-                              ? 'bg-red-500/[0.04]'
-                              : 'hover:bg-white/[0.02]'
-                        }
-                      >
-                        <td className="px-4 py-2.5 font-mono font-semibold tabular-nums text-[#F1EFEA] whitespace-nowrap">
-                          {row.year}
-                          {row.source === 'simulated' && (
-                            <span
-                              title="Temporada simulada no seu save"
-                              className="ml-1 text-[10px] font-sans text-emerald-400"
+                    filteredRetrospect.map((row) => {
+                      const isChampion = row.rank === 1;
+                      const isRunnerUp = row.rank === 2;
+                      const isRelegated = row.status === 'relegated';
+                      const isCancelled = row.status === 'cancelled';
+                      const divShort =
+                        row.shortDivisionLabel ?? formatWikiDivisionLabel(row.divisionLabel);
+                      const cleanedNote =
+                        row.note && row.note !== 'Temporada em andamento'
+                          ? row.note.replace(/\s*·\s*Temporada em andamento$/i, '').trim()
+                          : '';
+
+                      const rowBgClass = isChampion
+                        ? 'bg-[#D4AF37]/[0.11] hover:bg-[#D4AF37]/[0.15]'
+                        : isRunnerUp
+                          ? 'bg-[#38BDF8]/[0.06] hover:bg-[#38BDF8]/[0.10]'
+                          : isRelegated
+                            ? 'bg-red-500/[0.06] hover:bg-red-500/[0.10]'
+                            : 'odd:bg-[#11141C] even:bg-[#151A26] hover:bg-white/[0.04]';
+
+                      const rowEmphasisClass = isChampion
+                        ? 'font-semibold'
+                        : isRunnerUp
+                          ? 'italic'
+                          : '';
+
+                      if (isCancelled) {
+                        return (
+                          <tr key={`ret-${row.year}`} className="bg-[#141824] text-[#98A0B3]">
+                            <td className="border border-white/[0.08] px-3 py-3 font-mono font-bold tabular-nums text-[#E7E9F0] whitespace-nowrap">
+                              {row.year}
+                            </td>
+                            <td
+                              colSpan={6}
+                              className="border border-white/[0.08] px-4 py-3 text-center italic text-[#98A0B3]"
                             >
-                              · Sim
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2.5 text-[#C6CBD6] whitespace-nowrap">
-                          {row.divisionLabel}
-                        </td>
-                        <td className="px-3 py-2.5 text-center font-mono tabular-nums whitespace-nowrap">
-                          {row.rank !== null ? (
-                            <span
-                              className={
-                                row.rank === 1
-                                  ? 'font-bold text-[#F2D675]'
-                                  : row.rank === 2
-                                    ? 'font-semibold text-sky-300'
-                                    : row.status === 'relegated'
-                                      ? 'font-semibold text-red-400'
-                                      : 'text-[#F1EFEA]'
-                              }
+                              {row.note || row.enredo || 'Não houve desfile oficial.'}
+                            </td>
+                          </tr>
+                        );
+                      }
+
+                      return (
+                        <tr
+                          key={`ret-${row.year}`}
+                          className={`${rowBgClass} ${rowEmphasisClass} transition-colors`}
+                        >
+                          <td className="border border-white/[0.08] px-3 py-3 align-middle font-mono font-bold tabular-nums text-[#F3F4F8] whitespace-nowrap">
+                            {row.year}
+                          </td>
+
+                          <td className="border border-white/[0.08] px-3 py-3 align-middle whitespace-nowrap">
+                            {renderWikiPlacement(row)}
+                          </td>
+
+                          <td
+                            className={`border border-white/[0.08] px-3 py-3 align-middle whitespace-nowrap ${
+                              isChampion
+                                ? 'font-bold text-[#F7F5F0]'
+                                : isRunnerUp
+                                  ? 'italic text-[#D8E6F5]'
+                                  : 'text-[#C6CBD6]'
+                            }`}
+                            title={row.divisionLabel}
+                          >
+                            {divShort}
+                          </td>
+
+                          <td className="border border-white/[0.08] px-4 py-3 align-middle leading-snug">
+                            <div
+                              className={`text-[13px] leading-snug ${
+                                isChampion
+                                  ? 'font-bold text-[#F5D97E]'
+                                  : isRunnerUp
+                                    ? 'italic text-[#93C5FD]'
+                                    : row.enredo === 'Enredo a definir'
+                                      ? 'italic text-[#7B849B]'
+                                      : 'font-medium text-[#9CC7FF]'
+                              }`}
                             >
-                              {row.rank}º
-                              {row.totalSchools ? (
-                                <span className="text-[10px] text-[#667085]">
-                                  /{row.totalSchools}
-                                </span>
-                              ) : null}
-                            </span>
-                          ) : (
-                            <span className="text-[#667085]">—</span>
-                          )}
-                        </td>
-                        <td className="max-w-[300px] px-3 py-2.5">
-                          <div className="truncate font-medium text-[#F1EFEA]" title={row.enredo}>
-                            {row.enredo}
-                          </div>
-                          {row.note && row.note !== 'Temporada em andamento' && (
-                            <div className="truncate text-[10px] text-[#7B849B]" title={row.note}>
-                              {row.note}
+                              {row.enredo}
                             </div>
-                          )}
-                        </td>
-                        <td className="max-w-[180px] truncate px-3 py-2.5 text-[#98A0B3]">
-                          {row.carnavalesco ?? '—'}
-                        </td>
-                        <td className="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap text-[#C6CBD6]">
-                          {row.scoreTenths !== undefined ? (
-                            <>
-                              {formatTenths(row.scoreTenths)}
-                              {row.penaltyTenths && row.penaltyTenths < 0 ? (
-                                <span className="ml-1 text-[10px] text-red-400">
-                                  ({formatTenths(row.penaltyTenths)})
+
+                            {row.sambaComposers && (
+                              <div
+                                className={`mt-1 text-[11px] leading-snug ${
+                                  isChampion
+                                    ? 'font-semibold text-[#E8E2CF]'
+                                    : isRunnerUp
+                                      ? 'italic text-[#B5C4D8]'
+                                      : 'text-[#A6AEBF]'
+                                }`}
+                              >
+                                <span
+                                  className={
+                                    isChampion ? 'font-bold text-[#F3E9CA]' : 'text-[#8C95A9]'
+                                  }
+                                >
+                                  Compositores:
+                                </span>{' '}
+                                {row.sambaComposers}
+                              </div>
+                            )}
+
+                            {cleanedNote && (
+                              <div className="mt-1 text-[10px] italic text-[#7B849B]">
+                                {cleanedNote}
+                              </div>
+                            )}
+                          </td>
+
+                          <td
+                            className={`border border-white/[0.08] px-3 py-3 align-middle leading-snug ${
+                              isChampion
+                                ? 'font-bold text-[#F5D97E]'
+                                : isRunnerUp
+                                  ? 'italic text-[#B7D5FA]'
+                                  : 'text-[#CBD1DE]'
+                            }`}
+                          >
+                            {row.carnavalesco ?? '—'}
+                          </td>
+
+                          <td className="border border-white/[0.08] px-2.5 py-3 align-middle font-mono tabular-nums whitespace-nowrap">
+                            {row.scoreTenths !== undefined ? (
+                              <div className="flex flex-col items-center leading-tight">
+                                <span
+                                  className={
+                                    isChampion
+                                      ? 'font-bold text-[#F2D675]'
+                                      : isRunnerUp
+                                        ? 'italic text-sky-300'
+                                        : 'text-[#D8DCE6]'
+                                  }
+                                >
+                                  {formatTenths(row.scoreTenths)}
                                 </span>
-                              ) : null}
-                            </>
-                          ) : (
-                            <span className="text-[#475066]">—</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                          {renderStatusText(row)}
-                        </td>
-                      </tr>
-                    ))
+                                {row.penaltyTenths && row.penaltyTenths < 0 ? (
+                                  <span className="mt-0.5 text-[10px] font-normal text-red-400">
+                                    {formatTenths(row.penaltyTenths)}
+                                  </span>
+                                ) : null}
+                              </div>
+                            ) : (
+                              <span className="text-[#566078]">—</span>
+                            )}
+                          </td>
+
+                          <td className="border border-white/[0.08] px-3 py-3 align-middle whitespace-nowrap text-[11px]">
+                            {renderStatusText(row)}
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#2A3142] bg-[#141824] px-4 py-2.5 text-[11px] text-[#8E96AA]">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span>
+                  <strong className="font-semibold text-[#F2D675]">Negrito</strong>: Campeã
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  <em className="italic text-sky-300">Itálico</em>: Vice-campeã
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="text-red-400">Realce vermelho</span>: Rebaixada
+              </div>
+              <div className="font-mono tabular-nums text-[#98A0B3]">
+                {filteredRetrospect.length} de {almanac.retrospect.length}{' '}
+                {almanac.retrospect.length === 1 ? 'carnaval' : 'carnavais'}
+              </div>
             </div>
           </div>
         </div>

@@ -10,6 +10,8 @@ import {
   School,
 } from '../types/carnaval';
 import { getSchoolPresidentName } from '../engine/council';
+import { ensureSchoolPresidentHistory } from '../engine/presidentHistory';
+import { generateSambaCandidates } from './enredos';
 
 export interface AlmanacPersonEntry {
   name: string;
@@ -32,12 +34,14 @@ export interface AlmanacIconEntry {
 export interface AlmanacParadeRow {
   year: number;
   divisionLabel: string;
+  shortDivisionLabel?: string;
   tier: number;
   rank: number | null; // null = não houve desfile / hors-concours
   totalSchools?: number;
   scoreTenths?: number;
   penaltyTenths?: number;
   enredo: string;
+  sambaComposers?: string;
   carnavalesco?: string;
   status:
     | 'champion'
@@ -50,6 +54,35 @@ export interface AlmanacParadeRow {
     | 'pioneer';
   note?: string;
   source: 'historical' | 'simulated' | 'archive';
+}
+
+export function formatWikiDivisionLabel(label: string): string {
+  const cleaned = label
+    .replace(/\s*\((?:RJ|SP)\)\s*/gi, '')
+    .replace(/\s+(?:RJ|SP)$/i, '')
+    .trim();
+  if (/^grupo\s+especial$/i.test(cleaned)) return 'Especial';
+  if (/^grupo\s+de\s+acesso\s+/i.test(cleaned)) {
+    return cleaned.replace(/^grupo\s+de\s+/i, '');
+  }
+  if (/^grupo\s+de\s+avalia[cç][aã]o$/i.test(cleaned)) return 'Avaliação';
+  if (/^grupo\s+especial\s+de\s+bairros$/i.test(cleaned)) return 'Especial de Bairros';
+  return cleaned || label;
+}
+
+function formatWikiComposers(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw
+    .replace(/\s*\([^)]*\)\s*$/g, '')
+    .replace(/^compositores\s*:\s*/i, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return cleaned || undefined;
+}
+
+function resolveFallbackComposers(school: School, year: number, tier: number): string | undefined {
+  const candidates = generateSambaCandidates(school.id, year, school.community, tier, 0, null);
+  return formatWikiComposers(candidates[0]?.composers);
 }
 
 export interface AlmanacTitleEntry {
@@ -1043,9 +1076,14 @@ export function buildSchoolAlmanac(school: School, state: GameState): SchoolAlma
     else if (row.rank === 2) status = 'runner_up';
     else if (row.rank <= 5 && divTier === 1) status = 'top5';
 
+    const resolvedComposers =
+      formatWikiComposers(row.paradeDetails?.sambaComposers) ??
+      resolveFallbackComposers(school, h.year, divTier);
+
     simByYear.set(h.year, {
       year: h.year,
       divisionLabel: h.divisionName,
+      shortDivisionLabel: formatWikiDivisionLabel(h.divisionName),
       tier: divTier,
       rank: row.rank,
       totalSchools: h.standings.length,
@@ -1055,6 +1093,7 @@ export function buildSchoolAlmanac(school: School, state: GameState): SchoolAlma
         enrEntry?.title ??
         row.enredoTitle ??
         (h.championId === school.id ? h.championEnredo : 'Desfile Oficial'),
+      sambaComposers: resolvedComposers,
       carnavalesco: row.carnavalescoName ?? enrEntry?.carnavalescoName,
       status,
       source: 'simulated',
@@ -1077,15 +1116,21 @@ export function buildSchoolAlmanac(school: School, state: GameState): SchoolAlma
       else if (cur.rank === 2) status = 'runner_up';
       else if (cur.rank <= 5 && baseTier === 1) status = 'top5';
 
+      const curComposers =
+        formatWikiComposers(cur.sambaComposers ?? school.preparation.samba?.composers) ??
+        resolveFallbackComposers(school, state.year, baseTier);
+
       simByYear.set(state.year, {
         year: state.year,
         divisionLabel: currentDiv.shortName,
+        shortDivisionLabel: formatWikiDivisionLabel(currentDiv.shortName),
         tier: baseTier,
         rank: cur.rank,
         totalSchools: curList.length,
         scoreTenths: cur.finalTotalTenths,
         penaltyTenths: cur.totalPenaltyTenths,
         enredo: enrCur?.title ?? school.preparation.enredo?.title ?? cur.enredoTitle ?? 'Desfile Oficial',
+        sambaComposers: curComposers,
         carnavalesco: enrCur?.carnavalescoName ?? carnPro?.name,
         status,
         source: 'simulated',
@@ -1183,48 +1228,101 @@ export function buildSchoolAlmanac(school: School, state: GameState): SchoolAlma
     }
   }
 
-  // Adicionar ex-presidentes registrados no changeLog durante o jogo
-  const presChanges = (state.changeLog ?? [])
-    .filter(
-      (ev) =>
-        ev.schoolId === school.id &&
-        ev.type === 'president' &&
-        (ev.reason === 'election' || ev.reason === 'impeachment')
-    )
-    .sort((a, b) => a.year - b.year);
+  // Consolidar histórico completo e contínuo de presidentes da era simulada (preservando reeleições e antecessores)
+  const isPlayerExec =
+    !state.directorMode &&
+    state.playerRole !== 'carnavalesco' &&
+    !state.presidency?.councilOppositionMode &&
+    state.playerSchoolId === school.id;
+  const trackedHistory = ensureSchoolPresidentHistory(
+    { ...school, presidentName: getSchoolPresidentName(school) },
+    state.year,
+    state.changeLog,
+    isPlayerExec
+  );
 
-  for (const ev of presChanges) {
-    if (ev.previousName && !presidents.some((p) => p.name === ev.previousName && p.endYear === ev.year - 1)) {
+  for (const entry of trackedHistory) {
+    const isCurrentEntry = entry.endYear === null;
+    const entryEnd = isCurrentEntry ? null : entry.endYear;
+    const periodText = isCurrentEntry
+      ? `${entry.firstStartYear}–atual`
+      : entry.firstStartYear === entryEnd
+        ? `${entry.firstStartYear}`
+        : `${entry.firstStartYear}–${entryEnd}`;
+
+    const termNoteParts: string[] = [];
+    if (isCurrentEntry) {
+      if (entry.termsCount > 1) {
+        termNoteParts.push(`${entry.termsCount}º mandato consecutivo`);
+      }
+      termNoteParts.push(`mandato vigente até ${school.presidentTermEndYear ?? state.year + 2}`);
+    } else if (entry.endReason === 'impeachment') {
+      termNoteParts.push('Afastado por impeachment');
+    } else if (entry.endReason === 'election_lost') {
+      termNoteParts.push(
+        entry.termsCount > 1
+          ? `Encerrou ciclo após ${entry.termsCount} mandatos em eleição`
+          : 'Encerrou mandato em eleição'
+      );
+    } else if (entry.termsCount > 1) {
+      termNoteParts.push(`${entry.termsCount} mandatos consecutivos`);
+    }
+    if (entry.isPlayer) {
+      termNoteParts.push('Gestão do Jogador');
+    }
+    const noteText = termNoteParts.length > 0 ? termNoteParts.join(' · ') : undefined;
+
+    // Mescla com registro histórico se for a mesma pessoa que já encerrava a fase histórica/curada
+    const matchingHistorical = presidents.find(
+      (p) =>
+        p.source !== 'simulated' &&
+        (p.name.toLowerCase().includes(entry.name.toLowerCase()) ||
+          entry.name.toLowerCase().includes(p.name.toLowerCase())) &&
+        (p.endYear === null || p.endYear >= entry.firstStartYear - 2)
+    );
+
+    if (matchingHistorical) {
+      const mergedStart = Math.min(matchingHistorical.startYear, entry.firstStartYear);
+      matchingHistorical.startYear = mergedStart;
+      matchingHistorical.endYear = entryEnd;
+      matchingHistorical.period = isCurrentEntry
+        ? `${mergedStart}–atual`
+        : mergedStart === entryEnd
+          ? `${mergedStart}`
+          : `${mergedStart}–${entryEnd}`;
+      matchingHistorical.isCurrent = isCurrentEntry;
+      if (entry.titlesWon && entry.titlesWon > 0) {
+        matchingHistorical.titles = (matchingHistorical.titles ?? 0) + entry.titlesWon;
+      }
+      if (noteText) {
+        matchingHistorical.note = matchingHistorical.note
+          ? `${matchingHistorical.note} · ${noteText}`
+          : noteText;
+      }
+    } else {
       presidents.push({
-        name: ev.previousName,
-        period: `até ${ev.year - 1}`,
-        startYear: Math.max(firstSimYear, ev.year - 3),
-        endYear: ev.year - 1,
-        note: ev.reason === 'impeachment' ? 'Afastado por impeachment' : 'Encerrou mandato em eleição',
+        name: entry.name,
+        period: periodText,
+        startYear: entry.firstStartYear,
+        endYear: entryEnd,
+        titles: entry.titlesWon && entry.titlesWon > 0 ? entry.titlesWon : undefined,
+        isCurrent: isCurrentEntry,
+        note: noteText,
         source: 'simulated',
       });
     }
   }
 
-  // Presidente atual
-  const currentPresName = getSchoolPresidentName(school);
-  const currentPresStart = school.presidentTermStartYear ?? state.year;
-  const lastPres = presidents[presidents.length - 1];
-  if (lastPres && lastPres.name.toLowerCase().includes(currentPresName.toLowerCase())) {
-    lastPres.endYear = null;
-    lastPres.period = `${lastPres.startYear}–atual`;
-    lastPres.isCurrent = true;
-  } else {
-    presidents.push({
-      name: currentPresName,
-      period: `${currentPresStart}–atual`,
-      startYear: currentPresStart,
-      endYear: null,
-      isCurrent: true,
-      note: `Mandato vigente até ${school.presidentTermEndYear ?? state.year + 2}`,
-      source: 'simulated',
-    });
+  // Fecha qualquer entrada histórica antiga marcada sem fim se não for o presidente atual
+  const activeSim = presidents.find((p) => p.isCurrent);
+  for (const p of presidents) {
+    if (!p.isCurrent && p.endYear === null) {
+      const fallbackEnd = activeSim ? Math.max(p.startYear, activeSim.startYear - 1) : lastArchiveYear;
+      p.endYear = fallbackEnd;
+      p.period = p.startYear === fallbackEnd ? `${p.startYear}` : `${p.startYear}–${fallbackEnd}`;
+    }
   }
+
   presidents.sort((a, b) => {
     if (a.isCurrent && !b.isCurrent) return -1;
     if (!a.isCurrent && b.isCurrent) return 1;
@@ -1569,17 +1667,18 @@ export function buildSchoolAlmanac(school: School, state: GameState): SchoolAlma
 
     // Temporada atual em andamento (ainda sem resultado homologado)
     if (y === state.year) {
+      const activeComposers = formatWikiComposers(school.preparation.samba?.composers);
       retrospect.push({
         year: y,
         divisionLabel: currentDiv.shortName,
+        shortDivisionLabel: formatWikiDivisionLabel(currentDiv.shortName),
         tier: baseTier,
         rank: null,
         enredo: school.preparation.enredo?.title ?? 'Enredo a definir',
+        sambaComposers: activeComposers,
         carnavalesco: currentCarn?.name ?? findCarnForYear(y),
         status: 'maintained',
-        note: swapNote
-          ? `${swapNote} · Temporada em andamento`
-          : 'Temporada em andamento (retrospecto iniciado em 2027)',
+        note: swapNote ? `${swapNote} · Temporada em andamento` : 'Temporada em andamento',
         source: 'simulated',
       });
     }

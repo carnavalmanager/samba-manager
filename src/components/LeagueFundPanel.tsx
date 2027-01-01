@@ -132,7 +132,9 @@ export function LeagueFundPanel({
   const isTop = division.tier === 1;
 
   const isPlayerInDiv = managedSchool?.divisionId === division.id;
-  const isCarnavalesco = state.playerRole === 'carnavalesco' && !state.directorMode;
+  const isCarnavalesco =
+    (state.playerRole === 'carnavalesco' || Boolean(state.presidency?.councilOppositionMode)) &&
+    !state.directorMode;
   const playerOb = isPlayerInDiv ? fund.obligations[managedSchool.id] : undefined;
   const regEligibility = getDivisionRegulationEligibility(state, division.id);
   const alreadySubmittedRegThisSeason = hasPlayerSubmittedRegulationProposalThisSeason(

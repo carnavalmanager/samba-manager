@@ -1182,7 +1182,9 @@ export function poachRivalMspbApprentice(
 export function processPostApuracaoAiAcademyPromotions(state: GameState): GameState {
   let next = ensureMspbAcademiesState(state);
   const playerManagedSchoolId =
-    next.playerRole === 'carnavalesco' ? null : next.playerSchoolId;
+    next.playerRole === 'carnavalesco' || next.presidency?.councilOppositionMode
+      ? null
+      : next.playerSchoolId;
 
   const allSchoolIds = Object.keys(next.schools);
   let aiPoachesThisCycle = 0;

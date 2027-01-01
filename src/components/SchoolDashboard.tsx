@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import {
   ALL_STAFF_ROLES,
+  CounselorSuggestionType,
   ENREDO_CATEGORY_LABELS,
   EnredoCategory,
   EnredoOption,
@@ -58,8 +59,10 @@ import {
 } from '../engine/calendar';
 import { applyInflationToCost, getPriceIndex } from '../engine/economy';
 import {
+  type CouncilElectionDecision,
   PLAYER_CARNAVALESCO_ID,
   canCarnavalescoLeaveSchool,
+  computePlayerPresidentialComebackOdds,
   generateCarnavalescoExternalOffers,
   getEffectivePlayerRole,
   isPlayerExecutivePresident,
@@ -137,7 +140,11 @@ interface SchoolDashboardProps {
     schoolId: string,
     action: FormerPresidentOppositionActionType
   ) => { ok: boolean; message: string };
-  onResolveCouncilElection?: (runForCouncil: boolean) => void;
+  onSendCounselorSuggestion?: (
+    schoolId: string,
+    suggestionType: CounselorSuggestionType
+  ) => { ok: boolean; accepted: boolean; message: string };
+  onResolveCouncilElection?: (decision: CouncilElectionDecision) => void;
 }
 
 export function SchoolDashboard({
@@ -174,6 +181,7 @@ export function SchoolDashboard({
   onInspectCarnavalesco,
   onBoardAction,
   onCouncilOppositionAction,
+  onSendCounselorSuggestion,
   onResolveCouncilElection,
 }: SchoolDashboardProps) {
   const school = state.schools[schoolId];
@@ -725,42 +733,55 @@ export function SchoolDashboard({
             </div>
           )}
 
-          {isCouncilOpposition && presidency?.councilElectionPending && (
-            <div className="flex flex-col gap-3 bg-amber-500/[0.08] px-5 py-3.5 lg:flex-row lg:items-center lg:justify-between">
-              <div className="flex items-start gap-2.5">
-                <Vote className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
-                <div>
-                  <span className="font-semibold text-amber-200">
-                    Eleição do Conselho Deliberativo ({state.year}) — Condição de Permanência:
-                  </span>{' '}
-                  <span className="text-[#E6E3DC]">
-                    Seu assento automático expira nesta eleição. Se não concorrer ou não for
-                    eleito(a) ao Conselho, você perde a cadeira automaticamente · Chance estimada:{' '}
-                    <strong className="font-mono tabular-nums text-[#F2D675]">
-                      {formerSeat?.councilReelectionOddsPct ?? 55}%
-                    </strong>
-                    .
-                  </span>
+          {isCouncilOpposition && presidency?.councilElectionPending && (() => {
+            const comebackOddsPct = computePlayerPresidentialComebackOdds(state, school);
+            return (
+              <div className="flex flex-col gap-3 bg-amber-500/[0.08] px-5 py-3.5 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex items-start gap-2.5">
+                  <Vote className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                  <div>
+                    <span className="font-semibold text-amber-200">
+                      Eleição Geral na {school.shortName} ({state.year}) — Presidência &amp; Conselho:
+                    </span>{' '}
+                    <span className="text-[#E6E3DC]">
+                      Você pode lançar chapa contra <strong>{presidentName}</strong> para tentar voltar à Presidência (chance estimada:{' '}
+                      <strong className="font-mono tabular-nums text-emerald-300">
+                        {comebackOddsPct}%
+                      </strong>
+                      ), concorrer à cadeira no Conselho Deliberativo (chance:{' '}
+                      <strong className="font-mono tabular-nums text-[#F2D675]">
+                        {formerSeat?.councilReelectionOddsPct ?? 55}%
+                      </strong>
+                      ) ou encerrar o ciclo na escola.
+                    </span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onResolveCouncilElection?.('run_president')}
+                    className="rounded-md bg-emerald-500 px-3 py-1.5 text-[11px] font-semibold text-[#090B10] hover:bg-emerald-400 whitespace-nowrap cursor-pointer"
+                  >
+                    Concorrer à Presidência ({comebackOddsPct}%)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onResolveCouncilElection?.('run_council')}
+                    className="rounded-md bg-[#D4AF37] px-3 py-1.5 text-[11px] font-semibold text-[#090B10] hover:bg-[#E4C252] whitespace-nowrap cursor-pointer"
+                  >
+                    Candidatar-se ao Conselho
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onResolveCouncilElection?.('leave')}
+                    className="rounded-md border border-amber-400/40 bg-[#10131B] px-3 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-[#1B2030] whitespace-nowrap cursor-pointer"
+                  >
+                    Não Concorrer (Sair)
+                  </button>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => onResolveCouncilElection?.(true)}
-                  className="rounded-md bg-[#D4AF37] px-3 py-1.5 text-[11px] font-semibold text-[#090B10] hover:bg-[#E4C252] whitespace-nowrap cursor-pointer"
-                >
-                  Candidatar-se ao Conselho
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onResolveCouncilElection?.(false)}
-                  className="rounded-md border border-amber-400/40 bg-[#10131B] px-3 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-[#1B2030] whitespace-nowrap cursor-pointer"
-                >
-                  Não Concorrer (Perder Assento)
-                </button>
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           {isCouncilOpposition && !presidency?.councilElectionPending && (
             <div className="flex flex-col gap-3 bg-[#D4AF37]/[0.06] px-5 py-3.5 lg:flex-row lg:items-center lg:justify-between">
@@ -770,9 +791,9 @@ export function SchoolDashboard({
                   <span className="font-semibold text-[#F2D675]">
                     {presidency?.councilSeatStatus === 'elected_councilor'
                       ? 'Conselheiro Efetivo no Conselho Deliberativo'
-                      : 'Oposição Institucional no Conselho Deliberativo'}
+                      : 'Conselheiro em Oposição Institucional'}
                     {' '}
-                    (até Eleição{' '}
+                    (próxima eleição em{' '}
                     <span className="font-mono tabular-nums">
                       {presidency?.councilSeatExpiresYear ??
                         formerSeat?.expiresAtElectionYear ??
@@ -780,9 +801,10 @@ export function SchoolDashboard({
                     </span>
                     ):
                   </span>{' '}
-                  Presidência atual com <strong>{presidentName}</strong>. Você mantém voz e voto na
-                  fiscalização ({councilOppositionActionsLeft}/{MAX_OPPOSITION_ACTIONS_PER_SEASON}{' '}
-                  ações em {state.year}) e pode assumir outra escola quando quiser.
+                  Somente o Presidente IA (<strong>{presidentName}</strong>) executa contratações,
+                  enredo, barracão e finanças. Você atua no Conselho ({councilOppositionActionsLeft}/
+                  {MAX_OPPOSITION_ACTIONS_PER_SEASON} votos/fiscalizações), envia sugestões formais ao
+                  Presidente IA e poderá concorrer de volta à Presidência na próxima eleição.
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -791,7 +813,7 @@ export function SchoolDashboard({
                   onClick={() => setSubTab('diretoria')}
                   className="rounded-md bg-[#D4AF37] px-3 py-1.5 text-[11px] font-semibold text-[#090B10] hover:bg-[#E4C252] whitespace-nowrap cursor-pointer"
                 >
-                  Atuar no Conselho
+                  Conselho &amp; Sugestões
                 </button>
                 <button
                   type="button"
@@ -1135,6 +1157,7 @@ export function SchoolDashboard({
           readOnly={isCarnavalesco || isLocked}
           onBoardAction={isCouncilOpposition ? undefined : onBoardAction}
           onCouncilOppositionAction={onCouncilOppositionAction}
+          onSendCounselorSuggestion={onSendCounselorSuggestion}
         />
       )}
 

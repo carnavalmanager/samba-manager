@@ -251,6 +251,8 @@ export interface Patron {
   sponsoredSinceYear?: number;
   annualPayout?: number;
   investigatedUntilYear?: number;
+  /** Ano de carência quando a escola apadrinhada cai para a 3ª divisão ou inferior (fica 1 temporada; se não subir, rompe) */
+  relegatedGraceSeasonYear?: number;
   bio: string;
 }
 
@@ -814,6 +816,8 @@ export interface School {
   presidentName?: string;
   presidentTermStartYear?: number;
   presidentTermEndYear?: number;
+  /** Histórico completo e contínuo de presidentes da agremiação (preserva período inteiro em reeleições) */
+  presidentHistory?: SchoolPresidentHistoryEntry[];
   budget: number; // caixa disponível em R$
   annualRevenue: number; // receita base prevista em R$
   historicalTitles: number; // títulos na 1ª divisão
@@ -847,6 +851,17 @@ export interface School {
   relegationComebackPlan?: SchoolRelegationComebackPlan | null;
   /** Estrutura administrativa interna da agremiação: Vice-Presidência, Direção Executiva, Conselho e Secretaria */
   internalBoard?: SchoolInternalBoard;
+}
+
+export interface SchoolPresidentHistoryEntry {
+  name: string;
+  firstStartYear: number;
+  lastTermStartYear: number;
+  endYear: number | null; // null = mandato vigente
+  termsCount: number;
+  isPlayer?: boolean;
+  endReason?: 'election_lost' | 'term_ended' | 'impeachment' | 'replaced';
+  titlesWon?: number;
 }
 
 export type VicePresidentProfile =
@@ -903,6 +918,24 @@ export type FormerPresidentOppositionActionType =
   | 'motion_impeachment_pressure'
   | 'build_council_base';
 
+export type CounselorSuggestionType =
+  | 'reinforce_segment'
+  | 'boost_barracao'
+  | 'financial_discipline'
+  | 'league_posture';
+
+export interface CounselorSuggestionRecord {
+  id: string;
+  year: number;
+  month?: number;
+  type: CounselorSuggestionType;
+  label?: string;
+  accepted: boolean;
+  aiResponse: string;
+  presidentName?: string;
+  effectSummary?: string;
+}
+
 export interface FormerPresidentCouncilSeat {
   personName: string;
   isPlayer: boolean;
@@ -924,6 +957,9 @@ export interface FormerPresidentCouncilSeat {
   /** Controle de ações realizadas na temporada */
   lastActionYear?: number;
   actionsUsedThisYear?: FormerPresidentOppositionActionType[];
+  /** Sugestões formais enviadas pelo conselheiro ao Presidente IA (até 2/temporada) */
+  suggestionsUsedYear?: number;
+  suggestionsSent?: CounselorSuggestionRecord[];
   /** Indica moção formal de impeachment/auditoria protocolada nesta temporada */
   impeachmentMotionYear?: number;
   /** Se a condição de permanência na próxima eleição aguarda decisão do jogador */
@@ -1243,6 +1279,16 @@ export interface PendingRegulationProposal {
   changes: string[];
   proposedRegulation: DivisionRegulation;
   manifestations: RegulationManifestation[];
+  /** Metadados quando proposta nasce da reação de sobrevivência das escolas IA contra blindagens do Mod Alta Cúpula */
+  survivalBlocMeta?: {
+    protectedCount: number;
+    unprotectedCount: number;
+    compressionFactor: number;
+    pressureScore: number;
+    targetSchoolCountDelta: number;
+    baseRelegationOddsPct?: number;
+    compressedRelegationOddsPct?: number;
+  };
   status: 'pending' | 'resolved';
 }
 
@@ -1711,7 +1757,9 @@ export interface PresidencyEvent {
     | 'impeached'
     | 'council_seat_won'
     | 'council_seat_lost'
-    | 'council_seat_forfeited';
+    | 'council_seat_forfeited'
+    | 'president_returned'
+    | 'president_comeback_lost';
   votesFor: number;
   votesAgainst: number;
   summary: string;
@@ -1733,8 +1781,10 @@ export interface PresidencyState {
   councilSeatStatus?: 'temporary_automatic' | 'elected_councilor' | 'expired';
   /** Ano-limite estrito do assento temporário (próxima eleição da escola) */
   councilSeatExpiresYear?: number;
-  /** True quando chegou a eleição seguinte e o jogador precisa decidir se concorre ao Conselho */
+  /** True quando chegou a eleição seguinte e o jogador precisa decidir se concorre à Presidência ou ao Conselho */
   councilElectionPending?: boolean;
+  /** True quando a eleição presidencial da escola está aberta para o conselheiro tentar voltar ao comando */
+  councilPresidentialElectionPending?: boolean;
   /** Nome do ex-presidente (jogador) que ocupa o assento no Conselho */
   formerPresidentName?: string;
   lastEvent?: PresidencyEvent;

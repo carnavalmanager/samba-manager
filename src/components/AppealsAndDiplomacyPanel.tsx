@@ -38,7 +38,11 @@ import {
   getRequiredVotesForAppeal,
   getSchoolRelation,
 } from '../engine/appeals';
-import { getSchoolInfluence, getSchoolPresidentName } from '../engine/council';
+import {
+  getLeagueDisplayAcronym,
+  getSchoolInfluence,
+  getSchoolPresidentName,
+} from '../engine/council';
 import { applyInflationToCost, getPriceIndex } from '../engine/economy';
 import { ALLIANCE_THRESHOLD } from '../engine/governance';
 import { evaluateSchoolWeightForHolding } from '../engine/holding';
@@ -95,7 +99,9 @@ export function LeagueAppealsPanel({
   );
 
   const managedSchool = state.schools[managedSchoolId];
-  const isCarnavalesco = state.playerRole === 'carnavalesco' && !state.directorMode;
+  const isCarnavalesco =
+    (state.playerRole === 'carnavalesco' || Boolean(state.presidency?.councilOppositionMode)) &&
+    !state.directorMode;
 
   const [divisionId, setDivisionId] = useState<DivisionId>(
     leagueDivisions.find((d) => d.id === managedSchool?.divisionId)?.id ??
@@ -849,7 +855,9 @@ export function DiplomacyPanel({
 }: DiplomacyPanelProps) {
   const managedSchool = state.schools[managedSchoolId];
   const managedDiv = state.divisions[managedSchool.divisionId];
-  const isCarnavalesco = state.playerRole === 'carnavalesco' && !state.directorMode;
+  const isCarnavalesco =
+    (state.playerRole === 'carnavalesco' || Boolean(state.presidency?.councilOppositionMode)) &&
+    !state.directorMode;
   const [scope, setScope] = useState<'my_div' | 'league'>('my_div');
   const [query, setQuery] = useState('');
 
@@ -987,7 +995,7 @@ export function DiplomacyPanel({
                 : 'text-[#98A0B3] hover:text-[#F1EFEA]'
             }`}
           >
-            Toda a {leagueId}
+            Toda a {getLeagueDisplayAcronym(state, leagueId)}
           </button>
         </div>
 

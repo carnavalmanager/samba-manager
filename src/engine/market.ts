@@ -2924,7 +2924,9 @@ export function runMidSeasonMarketPressureAI(state: GameState): GameState {
   let lastHeadline = prevHeat.headline;
 
   const playerSchoolId =
-    state.playerRole === 'carnavalesco' ? null : state.playerSchoolId;
+    state.playerRole === 'carnavalesco' || state.presidency?.councilOppositionMode
+      ? null
+      : state.playerSchoolId;
   const protectedProId =
     state.playerRole === 'carnavalesco' ? (state.carnavalescoCareer?.proId ?? 'pro_player_carnavalesco') : null;
   const protectedCarnSchoolId =
@@ -3652,7 +3654,9 @@ export function processPostApuracaoAiSegmentChanges(state: GameState): GameState
   }
 
   const isPresidentMode =
-    !state.directorMode && (state.playerRole ?? 'president') === 'president';
+    !state.directorMode &&
+    (state.playerRole ?? 'president') === 'president' &&
+    !state.presidency?.councilOppositionMode;
   const playerPresSchoolId = isPresidentMode ? state.playerSchoolId : null;
   const isCarnavalescoMode = state.playerRole === 'carnavalesco';
   const protectedProId = isCarnavalescoMode

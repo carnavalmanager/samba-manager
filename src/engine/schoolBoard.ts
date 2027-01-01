@@ -4,7 +4,10 @@
  */
 
 import {
+  ALL_STAFF_ROLES,
   CouncilStance,
+  CounselorSuggestionRecord,
+  CounselorSuggestionType,
   Division,
   DivisionId,
   ElectedFormerPresidentCouncilor,
@@ -16,6 +19,8 @@ import {
   GameState,
   GeneralSecretaryProfile,
   MarketNewsItem,
+  Professional,
+  STAFF_ROLE_LABELS,
   School,
   SchoolInternalBoard,
   SchoolParadeResult,
@@ -1676,4 +1681,358 @@ export function performPlayerCouncilOppositionAction(
     message,
   };
 }
+
+/* ============================================================================
+ * 5. SUGESTÕES FORMAIS DO CONSELHEIRO AO PRESIDENTE IA
+ *    O conselheiro nunca executa funções presidenciais diretamente; apenas
+ *    envia recomendações formais que o Presidente IA avalia e decide acatar.
+ * ========================================================================== */
+
+export const MAX_COUNSELOR_SUGGESTIONS_PER_SEASON = 2;
+
+export const COUNSELOR_SUGGESTION_META: Record<
+  CounselorSuggestionType,
+  { label: string; shortDesc: string; area: string }
+> = {
+  reinforce_segment: {
+    label: 'Sugerir reforço de segmento',
+    shortDesc: 'Recomenda ao Presidente IA contratar um nome mais forte para o segmento mais carente da escola.',
+    area: 'Mercado & Segmentos',
+  },
+  boost_barracao: {
+    label: 'Sugerir aceleração no barracão',
+    shortDesc: 'Recomenda ao Presidente IA liberar verba extra para acelerar alegorias e fantasias.',
+    area: 'Barracão',
+  },
+  financial_discipline: {
+    label: 'Sugerir ajuste fiscal',
+    shortDesc: 'Recomenda ao Presidente IA conter gastos, reforçar rigor fiscal e buscar equilíbrio de caixa.',
+    area: 'Finanças',
+  },
+  league_posture: {
+    label: 'Sugerir articulação na liga',
+    shortDesc: 'Recomenda ao Presidente IA melhorar diplomacia com coirmãs e peso político no Conselho da liga.',
+    area: 'Política & Liga',
+  },
+};
+
+export interface CounselorSuggestionAvailability {
+  canSuggest: boolean;
+  remaining: number;
+  usedTypesThisYear: CounselorSuggestionType[];
+  recentSuggestions: CounselorSuggestionRecord[];
+}
+
+export function getCounselorSuggestionAvailability(
+  state: GameState,
+  schoolId: string
+): CounselorSuggestionAvailability {
+  const school = state.schools[schoolId];
+  const co = school?.internalBoard?.deliberativeCouncil;
+  const seat = co?.formerPresidentSeat ?? null;
+  const isPlayerCounselor =
+    Boolean(school) &&
+    state.playerSchoolId === schoolId &&
+    Boolean(state.presidency?.councilOppositionMode) &&
+    !state.presidency?.councilElectionPending;
+
+  if (!school || !isPlayerCounselor) {
+    return {
+      canSuggest: false,
+      remaining: 0,
+      usedTypesThisYear: [],
+      recentSuggestions: seat?.suggestionsSent ?? [],
+    };
+  }
+
+  const allSent = seat?.suggestionsSent ?? [];
+  const thisYearSent = allSent.filter((s) => s.year === state.year);
+  const remaining = Math.max(0, MAX_COUNSELOR_SUGGESTIONS_PER_SEASON - thisYearSent.length);
+  const canSuggest = remaining > 0 && (state.phase === 'preparation' || state.phase === 'offseason');
+
+  return {
+    canSuggest,
+    remaining,
+    usedTypesThisYear: thisYearSent.map((s) => s.type),
+    recentSuggestions: allSent.slice(0, 8),
+  };
+}
+
+/**
+ * Envia uma sugestão formal do jogador (Conselheiro Deliberativo) ao Presidente IA da escola.
+ * O Presidente IA avalia sua força política, caixa e urgência — podendo acatar e executar a medida
+ * por conta própria ou recusar mantendo sua autonomia executiva.
+ */
+export function sendCounselorSuggestionToAiPresident(
+  state: GameState,
+  schoolId: string,
+  suggestionType: CounselorSuggestionType
+): { nextState: GameState; ok: boolean; accepted: boolean; message: string } {
+  const school = state.schools[schoolId];
+  if (!school) {
+    return { nextState: state, ok: false, accepted: false, message: 'Escola não encontrada.' };
+  }
+  const div = state.divisions[school.divisionId];
+  const avail = getCounselorSuggestionAvailability(state, schoolId);
+
+  if (!state.presidency?.councilOppositionMode || state.playerSchoolId !== schoolId) {
+    return {
+      nextState: state,
+      ok: false,
+      accepted: false,
+      message: 'Apenas conselheiros em mandato podem enviar recomendações ao Presidente IA.',
+    };
+  }
+  if (state.presidency.councilElectionPending) {
+    return {
+      nextState: state,
+      ok: false,
+      accepted: false,
+      message: 'Resolva primeiro a eleição da escola antes de enviar novas recomendações.',
+    };
+  }
+  if (!avail.canSuggest) {
+    return {
+      nextState: state,
+      ok: false,
+      accepted: false,
+      message: `Você já enviou suas ${MAX_COUNSELOR_SUGGESTIONS_PER_SEASON} sugestões formais nesta temporada.`,
+    };
+  }
+  if (avail.usedTypesThisYear.includes(suggestionType)) {
+    return {
+      nextState: state,
+      ok: false,
+      accepted: false,
+      message: 'Você já protocolou uma recomendação nesta área nesta temporada.',
+    };
+  }
+
+  const workingSchool: School = structuredClone(school);
+  if (!workingSchool.internalBoard) {
+    workingSchool.internalBoard = buildInitialSchoolBoard(workingSchool, div, state.year);
+  }
+  const board = workingSchool.internalBoard;
+  const co = board.deliberativeCouncil;
+  if (!co.formerPresidentSeat || !co.formerPresidentSeat.isPlayer) {
+    const electedSeat = co.electedFormerPresidents?.find((c) => c.isPlayer);
+    const expiresAt =
+      electedSeat?.termEndYear ??
+      state.presidency.councilSeatExpiresYear ??
+      state.presidency.termEndYear ??
+      state.year + 3;
+    co.formerPresidentSeat = {
+      personName: electedSeat?.personName || state.presidency.formerPresidentName || 'Você (Conselheiro)',
+      isPlayer: true,
+      previousTermStartYear: state.presidency.termStartYear ?? Math.max(2020, state.year - 3),
+      previousTermEndYear: state.presidency.termEndYear ?? state.year - 1,
+      electionLostYear: state.year - 1,
+      expiresAtElectionYear: expiresAt,
+      status: electedSeat ? 'elected_councilor' : 'temporary_automatic',
+      hasVoice: true,
+      hasVote: true,
+      oppositionInfluence: electedSeat?.influence ?? clamp(state.presidency.approval ?? 62, 35, 92),
+      fiscalPressure: 8,
+      posture: 'fiscalizacao_tecnica',
+      auditsTriggered: 0,
+      lastStatement: 'Atuando como Conselheiro Deliberativo na fiscalização e proposição de medidas.',
+      suggestionsSent: [],
+    };
+  }
+  const seat: FormerPresidentCouncilSeat = co.formerPresidentSeat;
+
+  const aiPresident = workingSchool.presidentName || 'Presidente da Escola';
+  const hasCrisis = Boolean(workingSchool.financialCrisis && !workingSchool.financialCrisis.settled);
+  const lowCash = workingSchool.budget < (div?.baseBudget ?? 100_000) * 0.25;
+
+  // Probabilidade de o Presidente IA acatar a recomendação do conselheiro
+  let acceptProb = 0.48 + (seat.oppositionInfluence - 50) * 0.006 + (65 - co.governmentSupportPct) * 0.005;
+  if (suggestionType === 'financial_discipline' && (hasCrisis || workingSchool.budget < 0)) acceptProb += 0.22;
+  if (suggestionType === 'boost_barracao' && workingSchool.preparation.alegoriasProgress < 75 && !lowCash) {
+    acceptProb += 0.16;
+  }
+  if (suggestionType === 'boost_barracao' && lowCash) acceptProb -= 0.28;
+  if (suggestionType === 'reinforce_segment' && lowCash) acceptProb -= 0.18;
+  if (suggestionType === 'league_posture') acceptProb += 0.1;
+
+  acceptProb = clamp(acceptProb, 0.18, 0.92);
+  const roll = (hashSeed(`sug-${state.year}-${state.week}-${schoolId}-${suggestionType}-${seat.suggestionsSent?.length ?? 0}`) % 1000) / 1000;
+  const accepted = roll < acceptProb;
+
+  const nextSchools: Record<string, School> = { ...state.schools };
+  const nextPros: Record<string, Professional> = { ...state.professionals };
+  let nextCouncils = state.councils;
+  let aiResponse = '';
+
+  if (accepted) {
+    if (suggestionType === 'reinforce_segment') {
+      // Presidente IA identifica o cargo mais fraco e contrata agente livre melhor (se houver verba) ou reforça equipe técnica
+      const currentByRole = new Map<string, Professional>();
+      for (const p of Object.values(nextPros)) {
+        if (p.schoolId === schoolId) currentByRole.set(p.role, p);
+      }
+      const rolesSorted = [...ALL_STAFF_ROLES]
+        .filter((r) => !(r === 'carnavalesco' && (currentByRole.get(r)?.contractYears ?? 0) > 0 && state.week >= 3))
+        .map((role) => ({ role, curr: currentByRole.get(role) ?? null }))
+        .sort((a, b) => (a.curr?.overall ?? 0) - (b.curr?.overall ?? 0));
+
+      let hiredMsg = '';
+      for (const slot of rolesSorted) {
+        const minOvr = (slot.curr?.overall ?? 50) + 2;
+        const candidate = Object.values(nextPros)
+          .filter(
+            (p) =>
+              !p.schoolId &&
+              p.role === slot.role &&
+              p.id !== 'pro_player_carnavalesco' &&
+              p.overall >= minOvr &&
+              p.salary <= Math.max(40_000, workingSchool.annualRevenue * 0.28)
+          )
+          .sort((a, b) => b.overall - a.overall)[0];
+        if (candidate && workingSchool.budget >= candidate.salary * 0.4) {
+          if (slot.curr) {
+            nextPros[slot.curr.id] = {
+              ...slot.curr,
+              schoolId: null,
+              contractYears: 0,
+            };
+          }
+          nextPros[candidate.id] = {
+            ...candidate,
+            schoolId,
+            contractYears: 2,
+            renewedInYear: state.year,
+          };
+          workingSchool.budget -= Math.round(candidate.salary * 0.35);
+          hiredMsg = `${aiPresident} acatou sua recomendação e contratou ${candidate.name} (${STAFF_ROLE_LABELS[slot.role]}, OVR ${candidate.overall}) para reforçar a equipe.`;
+          break;
+        }
+      }
+      if (hiredMsg) {
+        aiResponse = hiredMsg;
+      } else {
+        workingSchool.community = clamp(workingSchool.community + 2, 10, 100);
+        workingSchool.preparation = {
+          ...workingSchool.preparation,
+          ensaiosCount: Math.min(12, workingSchool.preparation.ensaiosCount + 1),
+        };
+        aiResponse = `${aiPresident} acatou a sugestão e promoveu ajuste técnico interno nos segmentos (sem alvo livre superior no orçamento), elevando entrosamento e ensaios.`;
+      }
+    } else if (suggestionType === 'boost_barracao') {
+      const spend = Math.min(
+        Math.max(12_000, Math.round((div?.baseBudget ?? 100_000) * 0.06)),
+        Math.max(0, Math.round(workingSchool.budget * 0.22))
+      );
+      if (spend > 0) workingSchool.budget -= spend;
+      const gain = spend > 0 ? 9 : 5;
+      workingSchool.preparation = {
+        ...workingSchool.preparation,
+        alegoriasProgress: Math.min(100, workingSchool.preparation.alegoriasProgress + gain),
+        fantasiasProgress: Math.min(100, workingSchool.preparation.fantasiasProgress + gain),
+      };
+      aiResponse = `${aiPresident} acolheu a recomendação e autorizou mutirão extra no barracão (+${gain}% em alegorias e fantasias).`;
+    } else if (suggestionType === 'financial_discipline') {
+      co.fiscalRigor = clamp(co.fiscalRigor + 5, 50, 98);
+      const savedCash = Math.max(10_000, Math.round((div?.baseBudget ?? 100_000) * 0.05));
+      workingSchool.budget += savedCash;
+      board.executiveBoard.financialControl = clamp(board.executiveBoard.financialControl + 2, 48, 98);
+      aiResponse = `${aiPresident} acatou o alerta fiscal, cortou despesas acessórias (+R$ ${savedCash.toLocaleString('pt-BR')} em caixa) e elevou o rigor fiscal para ${co.fiscalRigor}.`;
+    } else {
+      // league_posture
+      const peers = Object.values(nextSchools)
+        .filter((s) => s.id !== schoolId && s.divisionId === workingSchool.divisionId)
+        .slice(0, 5);
+      const nextDip = { ...(workingSchool.diplomacy ?? {}) };
+      for (const peer of peers) {
+        const cur = nextDip[peer.id] ?? 54;
+        nextDip[peer.id] = clamp(cur + 5, 0, 100);
+        nextSchools[peer.id] = {
+          ...peer,
+          diplomacy: {
+            ...(peer.diplomacy ?? {}),
+            [schoolId]: clamp((peer.diplomacy?.[schoolId] ?? 54) + 5, 0, 100),
+          },
+        };
+      }
+      workingSchool.diplomacy = nextDip;
+      workingSchool.politicalInfluence = clamp((workingSchool.politicalInfluence ?? 55) + 3, 10, 99);
+      if (div && nextCouncils?.[div.leagueId]?.president) {
+        const council = nextCouncils[div.leagueId];
+        const councilPres = council.president!;
+        const curRel = councilPres.relationsBySchool?.[schoolId] ?? 55;
+        nextCouncils = {
+          ...nextCouncils,
+          [div.leagueId]: {
+            ...council,
+            president: {
+              ...councilPres,
+              relationsBySchool: {
+                ...(councilPres.relationsBySchool ?? {}),
+                [schoolId]: clamp(curRel + 4, 0, 100),
+              },
+            },
+          },
+        };
+      }
+      aiResponse = `${aiPresident} acatou a orientação política e abriu rodada diplomática na liga (+5 relação com coirmãs, +3 influência política).`;
+    }
+
+    seat.oppositionInfluence = clamp(seat.oppositionInfluence + 3, 24, 96);
+    co.governmentSupportPct = clamp(co.governmentSupportPct + 2, 20, 95);
+  } else {
+    aiResponse =
+      suggestionType === 'boost_barracao' && lowCash
+        ? `${aiPresident} recusou a aceleração do barracão alegando caixa apertado e prioridade ao cronograma próprio da diretoria.`
+        : `${aiPresident} agradeceu o parecer do Conselho, mas manteve autonomia executiva e decidiu seguir o plano original da presidência.`;
+    seat.oppositionInfluence = clamp(seat.oppositionInfluence + 1, 24, 96);
+  }
+
+  const record: CounselorSuggestionRecord = {
+    id: `sug_${state.year}_${state.week}_${suggestionType}_${Date.now()}`,
+    year: state.year,
+    month: state.week,
+    type: suggestionType,
+    label: COUNSELOR_SUGGESTION_META[suggestionType].label,
+    accepted,
+    aiResponse,
+  };
+
+  seat.suggestionsUsedYear = state.year;
+  seat.suggestionsSent = [record, ...(seat.suggestionsSent ?? [])].slice(0, 10);
+  seat.lastStatement = `Protocolou sugestão formal (${COUNSELOR_SUGGESTION_META[suggestionType].label}): ${accepted ? 'acatada' : 'recusada'} por ${aiPresident}.`;
+  co.stance = deriveCouncilStance(co.governmentSupportPct);
+  board.chronicle = [
+    `${state.year}: [Sugestão do Conselheiro ${seat.personName}] ${aiResponse}`,
+    ...board.chronicle,
+  ].slice(0, 10);
+  board.governanceHealth = computeBoardGovernanceHealth(board);
+
+  nextSchools[schoolId] = workingSchool;
+
+  const newsItem: MarketNewsItem | null = accepted
+    ? {
+        id: `news_counselor_sug_${state.year}_${schoolId}_${Date.now()}`,
+        year: state.year,
+        city: workingSchool.city,
+        type: 'regulation',
+        headline: `${workingSchool.shortName}: ${aiPresident} acata recomendação do conselheiro ${seat.personName}`,
+        detail: aiResponse,
+      }
+    : null;
+
+  return {
+    nextState: {
+      ...state,
+      schools: nextSchools,
+      professionals: nextPros,
+      councils: nextCouncils,
+      news: newsItem ? [newsItem, ...state.news].slice(0, 60) : state.news,
+      lastSavedAt: new Date().toISOString(),
+    },
+    ok: true,
+    accepted,
+    message: aiResponse,
+  };
+}
+
 

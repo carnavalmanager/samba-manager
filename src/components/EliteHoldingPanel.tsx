@@ -97,7 +97,9 @@ export function EliteHoldingPanel({
   const managedDiv = managedSchool ? state.divisions[managedSchool.divisionId] : undefined;
 
   const isPlayerInThisLeague = Boolean(managedDiv && managedDiv.leagueId === leagueId);
-  const isCarnavalesco = state.playerRole === 'carnavalesco' && !state.directorMode;
+  const isCarnavalesco =
+    (state.playerRole === 'carnavalesco' || Boolean(state.presidency?.councilOppositionMode)) &&
+    !state.directorMode;
   const canAct = Boolean(onHoldingAction && isPlayerInThisLeague && !isCarnavalesco);
 
   const commandingPatrons = useMemo(() => {

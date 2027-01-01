@@ -58,7 +58,10 @@ import {
   evaluateVoterUnderHoldingInfluence,
   recordHoldingPlenaryOutcome,
 } from './holding';
-import { getAltaCupulaProtectedSchoolIds } from './altaCupula';
+import {
+  evaluateAltaCupulaSurvivalPressure,
+  getAltaCupulaProtectedSchoolIds,
+} from './altaCupula';
 import { evaluateHoldingMoralForSchool } from './appeals';
 import { rankDivisionResults } from './scoring';
 
@@ -2150,12 +2153,21 @@ export function holdRegulationPlenary(
     }
   };
 
-  // No modo Carnavalesco, as escolas controladas pela IA votam automaticamente em todas as plenárias
+  // No modo Carnavalesco ou Conselheiro de Oposição, as escolas controladas pela IA votam automaticamente em todas as plenárias
   const canPlayerVote =
     !options.aiAuto &&
     !state.directorMode &&
     state.playerRole !== 'carnavalesco' &&
+    !state.presidency?.councilOppositionMode &&
     canPlayerActInDivision(state, divisionId);
+
+  // Avalia se o Mod Alta Cúpula gerou compressão de rebaixamento e ativou o Bloco de Sobrevivência das escolas IA
+  const survivalPressure = evaluateAltaCupulaSurvivalPressure(
+    state,
+    divisionId,
+    eligibility.maxTargetSchools
+  );
+  const survivalProtectedSet = new Set(survivalPressure.protectedIds);
 
   const ballots: LeaguePlenaryBallot[] = [];
   let votesFor = 0;
@@ -2229,10 +2241,23 @@ export function holdRegulationPlenary(
       // Dinâmica estratégica de ajuste de participantes (gradual ±1 abaixo de 14; livre 8–18 a partir de 14)
       const sizeJump = Math.abs(sanitizedProposed.targetSchoolCount - current.targetSchoolCount);
       const isFreeJump = sizeJump >= 2;
+      const isSurvivalUnprotected =
+        survivalPressure.mobilized && !survivalProtectedSet.has(voter.id);
+      const isSurvivalProtected =
+        survivalPressure.mobilized && survivalProtectedSet.has(voter.id);
+
       if (moreSchools) {
         const jumpFactor = Math.min(2.15, 1 + (sizeJump - 1) * 0.35);
-        if (isBottomThreatened || isVulnerable) prob += 0.24 * jumpFactor;
-        else if ((isTopLeader || isCouncilor) && (caixinhaBounds.status === 'apertada' || caixinhaBounds.status === 'critica')) {
+        if (isSurvivalUnprotected) {
+          // BLOCO DE SOBREVIVÊNCIA (Mod Alta Cúpula):
+          // Escolas desprotegidas fecham questão em bloco pela expansão do grupo para diluir o risco de degola!
+          prob = Math.max(prob + 0.45, 0.88 + survivalPressure.pressureScore * 0.0008);
+        } else if (isSurvivalProtected) {
+          // Blindadas preferem grupo compacto, mas parte cede sob pressão extrema para evitar racha na liga
+          prob += survivalPressure.pressureScore >= 72 ? 0.05 : -0.18;
+        } else if (isBottomThreatened || isVulnerable) {
+          prob += 0.24 * jumpFactor;
+        } else if ((isTopLeader || isCouncilor) && (caixinhaBounds.status === 'apertada' || caixinhaBounds.status === 'critica')) {
           prob -= 0.18 * jumpFactor;
         } else if (caixinhaBounds.status === 'superavit') {
           prob += sanitizedProposed.targetSchoolCount >= 17 && isTopLeader ? 0.04 : 0.16;
@@ -2245,15 +2270,18 @@ export function holdRegulationPlenary(
       if (fewerSchools) {
         const jumpFactor = Math.min(2.35, 1 + (sizeJump - 1) * 0.4);
         const directlyCutByShrink = voterRank >= sanitizedProposed.targetSchoolCount;
-        if (directlyCutByShrink || isBottomThreatened || isVulnerable || inCrisis) {
+        if (isSurvivalUnprotected) {
+          // Com blindagens ativas, desprotegidas barram em bloco qualquer redução do grupo!
+          prob = Math.min(prob - 0.5, 0.07);
+        } else if (directlyCutByShrink || isBottomThreatened || isVulnerable || inCrisis) {
           prob -= 0.36 * jumpFactor;
         } else if (isTopLeader || isCouncilor) {
           prob += 0.15 * Math.min(1.6, jumpFactor);
         }
-        if (rivalNearDropZone && !directlyCutByShrink && !isBottomThreatened) {
+        if (rivalNearDropZone && !directlyCutByShrink && !isBottomThreatened && !isSurvivalUnprotected) {
           prob += 0.14;
         }
-        if (caixinhaBounds.status === 'apertada' || caixinhaBounds.status === 'critica') {
+        if (!isSurvivalUnprotected && (caixinhaBounds.status === 'apertada' || caixinhaBounds.status === 'critica')) {
           prob += 0.21;
         } else if (caixinhaBounds.status === 'superavit') {
           prob -= 0.16;
@@ -2284,19 +2312,23 @@ export function holdRegulationPlenary(
 
       // Dinâmica intensa e estratégica de Descenso (caem) conforme tabela, Holding, rivalidade e caixinha
       if (moreRelegation) {
-        if (isBottomThreatened || isVulnerable || inCrisis) {
+        if (isSurvivalUnprotected) {
+          prob = Math.min(prob - 0.5, 0.06);
+        } else if (isBottomThreatened || isVulnerable || inCrisis) {
           prob -= 0.46;
         } else if (isCouncilor || isTopLeader) {
           prob += 0.16;
         } else {
           prob -= 0.12;
         }
-        if (rivalNearDropZone && !isBottomThreatened) prob += 0.22;
+        if (!isSurvivalUnprotected && rivalNearDropZone && !isBottomThreatened) prob += 0.22;
         if (caixinhaBounds.status === 'superavit') prob += 0.08;
         else if (caixinhaBounds.status === 'apertada' || caixinhaBounds.status === 'critica') prob -= 0.12;
       }
       if (lessRelegation) {
-        if (isBottomThreatened || isVulnerable || inCrisis) {
+        if (isSurvivalUnprotected) {
+          prob = Math.max(prob + 0.42, 0.9);
+        } else if (isBottomThreatened || isVulnerable || inCrisis) {
           prob += 0.42;
         } else if (isCouncilor && rivalNearDropZone) {
           prob -= 0.22;
@@ -2402,7 +2434,11 @@ export function holdRegulationPlenary(
       } else if (vote === 'abstain') {
         reason = 'Optou pela abstenção aguardando melhor leitura do caixa da liga.';
       } else {
-        if (moreSchools) {
+        if (moreSchools && isSurvivalUnprotected) {
+          reason = `Bloco de Sobrevivência: com ${survivalPressure.shieldProtectedCount} escola(s) blindada(s), o risco real de queda das desprotegidas subiu para ${survivalPressure.compressedRelegationOddsPct}% (${survivalPressure.compressionFactor}x) — votou em bloco por expandir o ${div.shortName} para ${sanitizedProposed.targetSchoolCount} escolas.`;
+        } else if (lessRelegation && isSurvivalUnprotected) {
+          reason = `Bloco de Sobrevivência: votou em bloco por reduzir a zona de descenso diante das ${survivalPressure.shieldProtectedCount} escolas blindadas.`;
+        } else if (moreSchools) {
           reason = `Apoiou ampliar ${sizeModePhrase} o ${div.shortName} para ${sanitizedProposed.targetSchoolCount} escolas sem interferir nos demais grupos.`;
         } else if (fewerSchools) {
           reason = `Apoiou enxugar ${sizeModePhrase} o ${div.shortName} para ${sanitizedProposed.targetSchoolCount} escolas para concentrar receitas na caixinha.`;
@@ -2449,13 +2485,20 @@ export function holdRegulationPlenary(
   }
 
   // PALAVRA FINAL DO PRESIDENTE DA LIGA (sanção, voto de minerva ou veto)
+  // Se o Bloco de Sobrevivência (Mod Alta Cúpula) obteve maioria absoluta na plenária,
+  // a decisão soberana das escolas prevalece e impede veto monocrático!
+  const survivalMajorityOverride =
+    survivalPressure.mobilized &&
+    (moreSchools || lessRelegation) &&
+    votesFor > votesAgainst &&
+    votesFor >= Math.floor(groupCount / 2) + 1;
   const presFinal = evaluateLeaguePresidentFinalSay(state, leagueId, {
     votesFor,
     votesAgainst,
     proposerSchoolId: proposerSchool?.id,
-    directorAutoApprove: Boolean(state.directorMode && !proposedByAI),
+    directorAutoApprove: Boolean((state.directorMode && !proposedByAI) || survivalMajorityOverride),
   });
-  const approved = presFinal.approved;
+  const approved = survivalMajorityOverride ? true : presFinal.approved;
 
   const summaryChanges = changes.join(' · ');
   const proposerLabel = proposerSchool ? proposerSchool.shortName : league.acronym;
@@ -2662,7 +2705,12 @@ export function generateAiRegulationProposalForDivision(
   const groupSchools = Object.values(state.schools).filter((s) => s.divisionId === divisionId);
   if (groupSchools.length < 3) return { nextState: state, proposal: null };
 
-  const skipId = !state.directorMode ? state.playerSchoolId : null;
+  const skipId =
+    !state.directorMode &&
+    state.playerRole !== 'carnavalesco' &&
+    !state.presidency?.councilOppositionMode
+      ? state.playerSchoolId
+      : null;
   const aiSchools = groupSchools.filter((s) => s.id !== skipId);
   if (aiSchools.length === 0) return { nextState: state, proposal: null };
 
@@ -2673,6 +2721,100 @@ export function generateAiRegulationProposalForDivision(
   const eligibility = getDivisionRegulationEligibility(state, divisionId);
   const baseRel = reg.baseRelegationCount ?? reg.relegationCount;
   const groupCount = groupSchools.length;
+
+  // 0-A. REAÇÃO AVANÇADA DA IA CONTRA BLINDAGENS DO MOD ALTA CÚPULA (BLOCO DE SOBREVIVÊNCIA):
+  //      Quando o número de escolas protegidas sobe no Mod Alta Cúpula, as escolas desprotegidas
+  //      calculam o salto do risco real de queda e protocolam em bloco a expansão do grupo na plenária!
+  const survivalPressure = evaluateAltaCupulaSurvivalPressure(
+    state,
+    divisionId,
+    eligibility.maxTargetSchools
+  );
+  const unprotectedAiSchools = aiSchools.filter((s) => !survivalPressure.protectedIds.includes(s.id));
+  if (
+    survivalPressure.mobilized &&
+    unprotectedAiSchools.length > 0 &&
+    (survivalPressure.desiredExpansionDelta > 0 || (survivalPressure.prefersRelegationCut && eligibility.canEditAccessRelegation))
+  ) {
+    // Escolhe a porta-voz mais influente e pressionada entre as escolas desprotegidas da IA
+    const spokesperson = [...unprotectedAiSchools].sort(
+      (a, b) =>
+        (getSchoolInfluence(b) + (b.lastRank >= Math.ceil(groupCount * 0.5) ? 18 : 0)) -
+        (getSchoolInfluence(a) + (a.lastRank >= Math.ceil(groupCount * 0.5) ? 18 : 0))
+    )[0];
+    const proposedReg: DivisionRegulation =
+      survivalPressure.desiredExpansionDelta > 0
+        ? {
+            ...reg,
+            targetSchoolCount: Math.min(eligibility.maxTargetSchools, survivalPressure.recommendedTarget),
+          }
+        : {
+            ...reg,
+            relegationCount: Math.max(1, (reg.baseRelegationCount ?? reg.relegationCount) - 1),
+          };
+    const survivalChanges = summarizeRegulationChanges(reg, proposedReg, div.city);
+    if (survivalChanges.length > 0) {
+      const manifestations = buildRegulationManifestations(
+        state,
+        divisionId,
+        proposedReg,
+        spokesperson.id
+      );
+      const isExp = proposedReg.targetSchoolCount > reg.targetSchoolCount;
+      const title = isExp
+        ? `Bloco de Sobrevivência: Expandir ${div.shortName} para ${proposedReg.targetSchoolCount} escolas`
+        : `Bloco de Sobrevivência: Reduzir rebaixamento no ${div.shortName} para ${proposedReg.relegationCount} vaga(s)`;
+      const rationale = isExp
+        ? `Com ${survivalPressure.shieldProtectedCount} escola(s) blindada(s) no ${div.shortName}, as ${survivalPressure.unprotectedCount} agremiações desprotegidas viram seu risco real de rebaixamento saltar de ${survivalPressure.baseRelegationOddsPct}% para ${survivalPressure.compressedRelegationOddsPct}% (${survivalPressure.compressionFactor}x). Lideradas por ${spokesperson.shortName}, formaram um Bloco de Sobrevivência para ampliar o grupo de ${reg.targetSchoolCount} para ${proposedReg.targetSchoolCount} escolas e diluir a zona de degola.`
+        : `Diante das ${survivalPressure.shieldProtectedCount} blindagens no teto de ${reg.targetSchoolCount} escolas, ${spokesperson.shortName} lidera o Bloco de Sobrevivência para aliviar a zona de rebaixamento em plenária.`;
+
+      const proposal: PendingRegulationProposal = {
+        id: `prop_surv_${state.year}_${divisionId}_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+        year: state.year,
+        leagueId: div.leagueId,
+        divisionId,
+        proposerSchoolId: spokesperson.id,
+        proposerSchoolName: spokesperson.shortName,
+        proposerPresidentName: getSchoolPresidentName(spokesperson),
+        proposedByAI: true,
+        title,
+        rationale,
+        changes: survivalChanges,
+        proposedRegulation: proposedReg,
+        manifestations,
+        survivalBlocMeta: {
+          protectedCount: survivalPressure.shieldProtectedCount,
+          unprotectedCount: survivalPressure.unprotectedCount,
+          compressionFactor: survivalPressure.compressionFactor,
+          pressureScore: survivalPressure.pressureScore,
+          targetSchoolCountDelta: Math.max(0, proposedReg.targetSchoolCount - reg.targetSchoolCount),
+          baseRelegationOddsPct: survivalPressure.baseRelegationOddsPct,
+          compressedRelegationOddsPct: survivalPressure.compressedRelegationOddsPct,
+        },
+        status: 'pending',
+      };
+      const league = state.leagues[div.leagueId];
+      return {
+        proposal,
+        nextState: {
+          ...state,
+          pendingRegulationProposals: [proposal, ...existing.filter((p) => p.year >= state.year - 1)],
+          news: [
+            {
+              id: `news_surv_prop_${state.year}_${divisionId}_${Date.now()}`,
+              year: state.year,
+              city: div.city,
+              type: 'regulation' as const,
+              headline: `BLOCO DE SOBREVIVÊNCIA NA ${league?.acronym ?? div.shortName}: ${spokesperson.shortName} pauta expansão do grupo!`,
+              detail: rationale,
+            },
+            ...state.news,
+          ].slice(0, 60),
+          lastSavedAt: new Date().toISOString(),
+        },
+      };
+    }
+  }
 
   type CandidateIdea = {
     proposer: School;
@@ -3121,20 +3263,48 @@ export function maybeGenerateSeasonalAiProposals(rawState: GameState): GameState
   let state = ensureCouncilsState(rawState);
   const playerSchool = state.playerSchoolId ? state.schools[state.playerSchoolId] : null;
   const targetDivId = playerSchool?.divisionId ?? state.selectedDivisionId;
+  const playerIsExecutive =
+    !state.directorMode &&
+    state.playerRole !== 'carnavalesco' &&
+    !state.presidency?.councilOppositionMode;
 
-  // 75% de chance por temporada de uma escola da IA pautar reforma no grupo do jogador
-  if (targetDivId && Math.random() < 0.75) {
-    state = generateAiRegulationProposalForDivision(state, targetDivId, { aiAuto: true }).nextState;
+  // No grupo do jogador: 100% determinístico quando há Bloco de Sobrevivência (Alta Cúpula), senão 75%
+  if (targetDivId) {
+    const targetSurvival = evaluateAltaCupulaSurvivalPressure(state, targetDivId);
+    if (targetSurvival.mobilized || Math.random() < 0.75) {
+      const gen = generateAiRegulationProposalForDivision(state, targetDivId, { aiAuto: true });
+      state = gen.nextState;
+      // Se o jogador NÃO é presidente executivo (ex.: Conselheiro de Oposição, Carnavalesco ou Modo Diretor),
+      // a própria plenária da IA delibera e vota automaticamente a proposta!
+      if (!playerIsExecutive && gen.proposal) {
+        const voted = holdRegulationPlenary(state, targetDivId, gen.proposal.proposedRegulation, {
+          proposerSchoolId: gen.proposal.proposerSchoolId,
+          proposedByAI: true,
+          aiAuto: true,
+          titleOverride: `${gen.proposal.title} · ${state.divisions[targetDivId]?.shortName ?? ''} (${state.year})`,
+        });
+        state = {
+          ...voted.nextState,
+          pendingRegulationProposals: (voted.nextState.pendingRegulationProposals ?? []).map((p) =>
+            p.id === gen.proposal!.id ? { ...p, status: 'resolved' as const } : p
+          ),
+        };
+      }
+    }
   }
 
-  // Também simula votações vivas de regulamento (acesso/descenso) em 1–2 outras divisões da IA
+  // Nas demais divisões: prioriza 100% divisões sob pressão do Mod Alta Cúpula + até 2 divisões regulares
   const otherDivIds = (Object.keys(state.divisions) as DivisionId[]).filter(
     (dId) => dId !== targetDivId
   );
-  let resolvedElsewhere = 0;
+  let resolvedRegular = 0;
   for (const dId of otherDivIds) {
-    if (resolvedElsewhere >= 2) break;
-    if (Math.random() > 0.24) continue;
+    const survival = evaluateAltaCupulaSurvivalPressure(state, dId);
+    const mustReact = survival.mobilized && (survival.desiredExpansionDelta > 0 || survival.prefersRelegationCut);
+    if (!mustReact) {
+      if (resolvedRegular >= 2) continue;
+      if (Math.random() > 0.24) continue;
+    }
     const gen = generateAiRegulationProposalForDivision(state, dId, { aiAuto: true });
     if (!gen.proposal) continue;
     state = gen.nextState;
@@ -3150,10 +3320,74 @@ export function maybeGenerateSeasonalAiProposals(rawState: GameState): GameState
         p.id === gen.proposal!.id ? { ...p, status: 'resolved' as const } : p
       ),
     };
-    resolvedElsewhere += 1;
+    if (!mustReact) {
+      resolvedRegular += 1;
+    }
   }
 
   return state;
+}
+
+/**
+ * Dispara reação imediata das escolas IA quando o jogador aumenta o número de protegidas
+ * no Mod Alta Cúpula (protocola proposta do Bloco de Sobrevivência na plenária da divisão afetada).
+ */
+export function triggerImmediateAltaCupulaAiReaction(
+  rawState: GameState,
+  divisionId: DivisionId
+): { nextState: GameState; triggered: boolean; summary?: string } {
+  const survival = evaluateAltaCupulaSurvivalPressure(rawState, divisionId);
+  if (!survival.mobilized || (survival.desiredExpansionDelta <= 0 && !survival.prefersRelegationCut)) {
+    return { nextState: rawState, triggered: false };
+  }
+  if (rawState.phase === 'apuracao') {
+    return { nextState: rawState, triggered: false };
+  }
+
+  const state = ensureCouncilsState(rawState);
+  const existing = (state.pendingRegulationProposals ?? []).find(
+    (p) => p.divisionId === divisionId && p.year === state.year && p.status === 'pending'
+  );
+  if (existing?.survivalBlocMeta) {
+    return { nextState: state, triggered: false };
+  }
+
+  const gen = generateAiRegulationProposalForDivision(state, divisionId, { aiAuto: true });
+  if (!gen.proposal || !gen.proposal.survivalBlocMeta) {
+    return { nextState: state, triggered: false };
+  }
+
+  // Se não for a divisão executiva do jogador, a IA já delibera e vota na plenária imediatamente
+  const playerIsExecInDiv =
+    !state.directorMode &&
+    state.playerRole !== 'carnavalesco' &&
+    !state.presidency?.councilOppositionMode &&
+    Boolean(state.playerSchoolId && state.schools[state.playerSchoolId]?.divisionId === divisionId);
+
+  if (!playerIsExecInDiv) {
+    const voted = holdRegulationPlenary(gen.nextState, divisionId, gen.proposal.proposedRegulation, {
+      proposerSchoolId: gen.proposal.proposerSchoolId,
+      proposedByAI: true,
+      aiAuto: true,
+      titleOverride: `${gen.proposal.title} · ${state.divisions[divisionId]?.shortName ?? ''} (${state.year})`,
+    });
+    return {
+      triggered: true,
+      summary: voted.voteRecord?.summary ?? gen.proposal.rationale,
+      nextState: {
+        ...voted.nextState,
+        pendingRegulationProposals: (voted.nextState.pendingRegulationProposals ?? []).map((p) =>
+          p.id === gen.proposal!.id ? { ...p, status: 'resolved' as const } : p
+        ),
+      },
+    };
+  }
+
+  return {
+    triggered: true,
+    summary: gen.proposal.rationale,
+    nextState: gen.nextState,
+  };
 }
 
 /**
@@ -3577,6 +3811,76 @@ export function getAlliedBlocInDivision(
  * A holding aliada assume o monopólio inicial (assentos do conselho + presidente indicado da holding)
  * e, ao fim do mandato de 5 anos, realiza eleições normais na nova liga.
  */
+/**
+ * Retorna a sigla limpa de exibição de uma liga (jamais exibe prefixos técnicos como "CUSTOM_").
+ */
+function stripCustomLeaguePrefix(raw: string): string {
+  return raw
+    .replace(/^custom[\s_-]+/i, '')
+    .replace(/\bcustom[\s_-]*/gi, '')
+    .replace(/^liga_/i, '')
+    .replace(/_\d{4}(?:_\d+)?$/, '')
+    .replace(/_/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+export function getLeagueDisplayAcronym(
+  state: Pick<GameState, 'leagues'>,
+  leagueId: LeagueId | undefined
+): string {
+  if (!leagueId) return 'LIGA';
+  const league = state.leagues?.[leagueId];
+  if (league?.acronym?.trim()) {
+    const cleanedAcronym = stripCustomLeaguePrefix(league.acronym.trim());
+    if (cleanedAcronym) return cleanedAcronym.toUpperCase();
+  }
+  // Fallback seguro para saves antigos com IDs legados (ex.: CUSTOM_NOVA_2028 -> NOVA)
+  const cleaned = stripCustomLeaguePrefix(String(leagueId));
+  return cleaned ? cleaned.toUpperCase() : 'LIGA';
+}
+
+/**
+ * Retorna o nome oficial de exibição de uma liga (sem expor IDs técnicos ou "custom").
+ */
+export function getLeagueDisplayName(
+  state: Pick<GameState, 'leagues'>,
+  leagueId: LeagueId | undefined
+): string {
+  if (!leagueId) return 'Liga Independente';
+  const league = state.leagues?.[leagueId];
+  if (league?.name?.trim()) {
+    const cleanedName = league.name
+      .trim()
+      .replace(/^custom[\s_-]+/i, '')
+      .replace(/\bcustom\b[\s_-]*/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    if (cleanedName) return cleanedName;
+  }
+  return getLeagueDisplayAcronym(state, leagueId);
+}
+
+function buildCleanBreakawayLeagueId(
+  existingLeagues: Record<LeagueId, League>,
+  acronym: string,
+  year: number
+): LeagueId {
+  const cleanCode = acronym.replace(/[^A-Z0-9]/gi, '').toUpperCase() || 'NOVA';
+  let candidate: LeagueId = `LIGA_${cleanCode}_${year}`;
+  let suffix = 2;
+  while (existingLeagues[candidate]) {
+    candidate = `LIGA_${cleanCode}_${year}_${suffix}`;
+    suffix++;
+  }
+  return candidate;
+}
+
+/**
+ * Funda uma NOVA LIGA independente na divisão quando uma aliança ultrapassa 50% das escolas do grupo.
+ * Cria liga com nome/sigla limpos (sem "custom"), conselho/diretoria próprios, presidência independente
+ * e caixa próprio (DivisionFundState independente com aporte fundador das aliadas).
+ */
 export function foundBreakawayLeague(
   rawState: GameState,
   leaderSchoolId: string,
@@ -3585,16 +3889,24 @@ export function foundBreakawayLeague(
     acronym: string;
     holdingPresidentName: string;
     newRegulation?: Partial<DivisionRegulation>;
+    aiAuto?: boolean;
   }
 ): { nextState: GameState; ok: boolean; message: string } {
-  const state = ensureCouncilsState(rawState);
+  const state = ensureDivisionFundsState(ensureCouncilsState(rawState));
   const leader = state.schools[leaderSchoolId];
   if (!leader) return { nextState: state, ok: false, message: 'Escola não encontrada.' };
-  if (!state.directorMode && (state.playerRole === 'carnavalesco' || state.playerSchoolId !== leaderSchoolId)) {
+  if (
+    !params.aiAuto &&
+    !state.directorMode &&
+    (state.playerRole === 'carnavalesco' ||
+      state.presidency?.councilOppositionMode ||
+      state.playerSchoolId !== leaderSchoolId)
+  ) {
     return {
       nextState: state,
       ok: false,
-      message: 'Jurisdição bloqueada: você só pode fundar uma nova liga pela sua própria agremiação e divisão.',
+      message:
+        'Jurisdição bloqueada: apenas a presidência em exercício da sua própria escola pode fundar uma nova liga na divisão.',
     };
   }
 
@@ -3631,7 +3943,7 @@ export function foundBreakawayLeague(
 
   const div = state.divisions[bloc.divisionId];
   const oldLeague = state.leagues[div.leagueId];
-  const newLeagueId: LeagueId = `CUSTOM_${acronym.replace(/[^A-Z0-9]/g, '')}_${state.year}`;
+  const newLeagueId = buildCleanBreakawayLeagueId(state.leagues, acronym, state.year);
   const holdingIds = bloc.alliedSchools.map((s) => s.id);
 
   const newLeague: League = {
@@ -3652,6 +3964,81 @@ export function foundBreakawayLeague(
     .slice(0, maxSeats)
     .map((s) => s.id);
 
+  // Bônus de influência política e aporte fundador das escolas aliadas para o caixa próprio da nova liga
+  const nextSchools = { ...state.schools };
+  const divSchools = Object.values(nextSchools).filter((s) => s.divisionId === div.id);
+  let foundingTreasury = 0;
+  for (const id of holdingIds) {
+    const sc = nextSchools[id];
+    if (!sc) continue;
+    const seedContribution = Math.min(
+      Math.round(div.baseBudget * 0.08),
+      Math.max(0, Math.round(sc.budget * 0.035))
+    );
+    foundingTreasury += seedContribution;
+    nextSchools[id] = {
+      ...sc,
+      budget: sc.budget - seedContribution,
+      politicalInfluence: Math.min(100, getSchoolInfluence(sc) + 8),
+    };
+  }
+
+  const updatedDiv = {
+    ...div,
+    leagueId: newLeagueId,
+    regulation: {
+      ...div.regulation,
+      ...(params.newRegulation ?? {}),
+    },
+  };
+
+  // Cria caixa próprio (DivisionFundState independente, sem dívidas ou multas da liga anterior)
+  const prevFund = state.divisionFunds?.[div.id];
+  const baseAnnualCost = prevFund?.annualCostPerSchool ?? Math.round(div.baseBudget * 0.16);
+  const healthyTarget = Math.max(
+    prevFund?.healthyTarget ?? Math.round(baseAnnualCost * Math.max(8, divSchools.length) * 1.1),
+    Math.round(baseAnnualCost * Math.max(8, divSchools.length))
+  );
+  const initialBalance = Math.max(
+    Math.round(healthyTarget * 0.55),
+    foundingTreasury + Math.round(div.baseBudget * 0.25)
+  );
+  const nextDivisionFunds = {
+    ...(state.divisionFunds ?? {}),
+    [div.id]: {
+      ...(prevFund ?? {
+        divisionId: div.id,
+        year: state.year,
+        annualCostPerSchool: baseAnnualCost,
+        collectedThisYear: 0,
+        finesCollectedThisYear: 0,
+        obligations: {},
+        sizeVoteHistory: [],
+      }),
+      divisionId: div.id,
+      year: state.year,
+      balance: initialBalance,
+      healthyTarget,
+      collectedThisYear: foundingTreasury,
+      finesCollectedThisYear: 0,
+      deficitSurchargeActive: false,
+      sizeVoteHistory: [],
+    },
+  };
+
+  const draftWithNewLeague: GameState = {
+    ...state,
+    leagues: { ...state.leagues, [newLeagueId]: newLeague },
+    divisions: { ...state.divisions, [div.id]: updatedDiv },
+    schools: nextSchools,
+    divisionFunds: nextDivisionFunds,
+  };
+
+  const relationsBySchool = seedLeaguePresidentRelations(draftWithNewLeague, newLeagueId, leader.id);
+  for (const allyId of holdingIds) {
+    relationsBySchool[allyId] = Math.max(relationsBySchool[allyId] ?? 72, 82);
+  }
+
   const newCouncil: LeagueCouncil = {
     leagueId: newLeagueId,
     maxSeats,
@@ -3664,6 +4051,9 @@ export function foundBreakawayLeague(
       termStartYear: state.year,
       termEndYear: state.year + 4, // depois do mandato de 5 anos, eleições normais
       isHoldingAppointee: true,
+      relationsBySchool,
+      sanctionCount: 0,
+      vetoCount: 0,
     },
     presidentElectionHistory: [],
     nominatedCandidateBySchool: {},
@@ -3675,7 +4065,7 @@ export function foundBreakawayLeague(
         divisionId: div.id,
         type: 'breakaway_league',
         title: `Fundação da ${acronym} · Nova Liga do ${div.shortName}`,
-        summary: `Bloco aliado (${holdingIds.length}/${bloc.totalInDivision} escolas) fundou a ${name} (${acronym}), empossando ${presName} pela holding fundadora (mandato ${state.year}–${state.year + 4}).`,
+        summary: `Bloco aliado (${holdingIds.length}/${bloc.totalInDivision} escolas) fundou a ${name} (${acronym}) com diretoria e caixa próprios, empossando ${presName} pela holding fundadora (mandato ${state.year}–${state.year + 4}).`,
         votesFor: holdingIds.length,
         votesAgainst: Math.max(0, bloc.totalInDivision - holdingIds.length),
         decidedBySchoolId: leader.id,
@@ -3688,50 +4078,177 @@ export function foundBreakawayLeague(
     ],
   };
 
-  // Bônus de influência política às escolas da holding fundadora
-  const nextSchools = { ...state.schools };
-  for (const id of holdingIds) {
-    const sc = nextSchools[id];
-    if (sc) {
-      nextSchools[id] = {
-        ...sc,
-        politicalInfluence: Math.min(100, getSchoolInfluence(sc) + 8),
-      };
-    }
-  }
-
-  const updatedDiv = {
-    ...div,
-    leagueId: newLeagueId,
-    regulation: {
-      ...div.regulation,
-      ...(params.newRegulation ?? {}),
-    },
-  };
+  const assembledState = ensureEliteHoldingsState({
+    ...draftWithNewLeague,
+    councils: { ...state.councils!, [newLeagueId]: newCouncil },
+    news: [
+      {
+        id: `news_break_${state.year}_${newLeagueId}`,
+        year: state.year,
+        city: div.city,
+        type: 'regulation' as const,
+        headline: params.aiAuto
+          ? `ALIANÇA IA FUNDA NOVA LIGA: ${acronym} assume o ${div.shortName}!`
+          : `REVOLUÇÃO NO SAMBA: Aliança funda a ${acronym} no ${div.shortName}!`,
+        detail: `${holdingIds.length} escolas lideradas por ${leader.shortName} romperam com a ${oldLeague?.acronym ?? 'antiga liga'} e criaram a ${name} (${acronym}) com caixa e diretoria próprios, sob presidência de ${presName}.`,
+      },
+      ...state.news,
+    ].slice(0, 60),
+    lastSavedAt: new Date().toISOString(),
+  });
 
   return {
     ok: true,
-    message: `Histórico! ${name} (${acronym}) fundada no ${div.shortName} com ${holdingIds.length} aliadas. ${presName} assume pela holding até ${state.year + 4}.`,
-    nextState: {
-      ...state,
-      leagues: { ...state.leagues, [newLeagueId]: newLeague },
-      divisions: { ...state.divisions, [div.id]: updatedDiv },
-      councils: { ...state.councils!, [newLeagueId]: newCouncil },
-      schools: nextSchools,
-      news: [
-        {
-          id: `news_break_${state.year}_${newLeagueId}`,
-          year: state.year,
-          city: div.city,
-          type: 'regulation' as const,
-          headline: `REVOLUÇÃO NO SAMBA: Aliança funda a ${acronym} no ${div.shortName}!`,
-          detail: `${holdingIds.length} escolas lideradas por ${leader.shortName} romperam com a ${oldLeague?.acronym ?? 'antiga liga'} e criaram a ${name}, com ${presName} na presidência da holding.`,
-        },
-        ...state.news,
-      ].slice(0, 60),
-      lastSavedAt: new Date().toISOString(),
-    },
+    message: `Histórico! ${name} (${acronym}) fundada no ${div.shortName} com ${holdingIds.length} aliadas, caixa próprio e diretoria independente. ${presName} assume pela holding até ${state.year + 4}.`,
+    nextState: assembledState,
   };
+}
+
+const AI_BREAKAWAY_LEAGUE_TEMPLATES: Array<{ city?: CityId; name: string; acronym: string }> = [
+  { city: 'RJ', name: 'Liga Independente do Sambódromo', acronym: 'LISA' },
+  { city: 'RJ', name: 'União das Escolas da Sapucaí', acronym: 'UNES' },
+  { city: 'RJ', name: 'Liga Popular do Carnaval Carioca', acronym: 'LPCC' },
+  { city: 'RJ', name: 'Associação Nova do Samba do Rio', acronym: 'ANSR' },
+  { city: 'RJ', name: 'Frente Independente do Samba', acronym: 'FISA' },
+  { city: 'SP', name: 'Liga Independente do Anhembi', acronym: 'LIAN' },
+  { city: 'SP', name: 'União Paulista das Escolas de Samba', acronym: 'UPES' },
+  { city: 'SP', name: 'Liga Nova do Carnaval Paulistano', acronym: 'LNCP' },
+  { city: 'SP', name: 'Associação Independente do Samba SP', acronym: 'AISP' },
+  { city: 'SP', name: 'Frente das Agremiações Paulistanas', acronym: 'FRAP' },
+  { name: 'Liga Autônoma do Samba', acronym: 'LASA' },
+  { name: 'União Independente do Carnaval', acronym: 'UICA' },
+];
+
+/**
+ * Dinâmica autônoma da IA: quando escolas controladas pela IA formam uma aliança majoritária (>50%)
+ * em uma divisão sob atrito político/institucional (baixa relação com a presidência atual, bloco fora
+ * da Holding, pressão de sobrevivência ou crise financeira), a aliança rompe e funda sua própria liga
+ * independente com caixa e diretoria próprios!
+ */
+export function evaluateAiAllianceBreakawayLeagues(
+  rawState: GameState,
+  options?: { forceCheck?: boolean }
+): { nextState: GameState; foundedLeagueIds: LeagueId[] } {
+  let state = ensureDivisionFundsState(ensureCouncilsState(rawState));
+  const foundedLeagueIds: LeagueId[] = [];
+  const playerExecSchoolId =
+    !state.directorMode &&
+    state.playerRole !== 'carnavalesco' &&
+    !state.presidency?.councilOppositionMode
+      ? state.playerSchoolId
+      : null;
+
+  const existingAcronyms = new Set(
+    Object.values(state.leagues).map((l) => l.acronym.trim().toUpperCase())
+  );
+  const forbiddenNames = new Set<string>(
+    Object.values(state.schools).map((s) => (s.presidentName ?? '').toLowerCase())
+  );
+  for (const c of Object.values(state.councils ?? {})) {
+    if (c.president?.name) forbiddenNames.add(c.president.name.toLowerCase());
+  }
+
+  for (const divId of Object.keys(state.divisions) as DivisionId[]) {
+    // Limite de 1 nova liga fundada pela IA por temporada para manter realismo político
+    if (foundedLeagueIds.length >= 1 && !options?.forceCheck) break;
+
+    const div = state.divisions[divId];
+    const curLeague = state.leagues[div.leagueId];
+    if (!div || !curLeague) continue;
+
+    // Evita fundações sucessivas na mesma divisão em intervalo menor que 4 anos
+    if (curLeague.isBreakaway && state.year - (curLeague.foundedYear ?? 0) < 4) {
+      continue;
+    }
+
+    const divSchools = Object.values(state.schools)
+      .filter((s) => s.divisionId === divId)
+      .sort(comparePoliticalStanding);
+    if (divSchools.length < 4) continue;
+
+    const council = state.councils?.[div.leagueId];
+    const holdingSet = new Set(
+      council?.eliteHolding?.members?.map((m) => m.schoolId) ??
+        council?.memberSchoolIds ??
+        []
+    );
+    const survival = evaluateAltaCupulaSurvivalPressure(state, divId);
+
+    // Procura uma escola IA capaz de liderar uma aliança majoritária (>50%) na divisão
+    let bestCandidate: { leader: School; bloc: ReturnType<typeof getAlliedBlocInDivision>; score: number } | null =
+      null;
+
+    for (const candidate of divSchools) {
+      if (candidate.id === playerExecSchoolId) continue;
+      const bloc = getAlliedBlocInDivision(state, candidate.id);
+      if (!bloc.hasMajority) continue;
+
+      const avgPresRel =
+        bloc.alliedSchools.reduce(
+          (acc, sc) => acc + (council?.president?.relationsBySchool?.[sc.id] ?? 58),
+          0
+        ) / Math.max(1, bloc.alliedSchools.length);
+      const outsiderCount = bloc.alliedSchools.filter((s) => !holdingSet.has(s.id)).length;
+      const outsiderShare = outsiderCount / Math.max(1, bloc.alliedSchools.length);
+      const avgInf =
+        bloc.alliedSchools.reduce((acc, sc) => acc + getSchoolInfluence(sc), 0) /
+        Math.max(1, bloc.alliedSchools.length);
+
+      let frictionScore = 0;
+      if (avgPresRel < 52) frictionScore += 32;
+      else if (avgPresRel < 60) frictionScore += 16;
+      if (outsiderShare >= 0.55) frictionScore += 28;
+      if (div.regulation.viradaDeMesaActive || div.regulation.viradaDeMesaSourceYear === state.year - 1) {
+        frictionScore += 18;
+      }
+      if (survival.mobilized && survival.pressureScore >= 55) frictionScore += 26;
+      if (bloc.alliedSchools.length >= bloc.requiredForMajority + 1) frictionScore += 16;
+      if (avgInf >= 68) frictionScore += 14;
+      if (state.divisionFunds?.[divId]?.deficitSurchargeActive) frictionScore += 22;
+
+      if (!bestCandidate || frictionScore > bestCandidate.score) {
+        bestCandidate = { leader: candidate, bloc, score: frictionScore };
+      }
+    }
+
+    if (!bestCandidate) continue;
+    // Em checagem normal precisa de catalisador real (>= 38) e passa por avaliação probabilística realista
+    if (!options?.forceCheck && bestCandidate.score < 38) continue;
+    const triggerChance = options?.forceCheck
+      ? 1
+      : Math.min(0.75, 0.18 + Math.max(0, bestCandidate.score - 34) * 0.011);
+    if (Math.random() > triggerChance) continue;
+
+    // Escolhe nome e sigla autênticos não repetidos
+    const pool = AI_BREAKAWAY_LEAGUE_TEMPLATES.filter(
+      (t) => (!t.city || t.city === div.city) && !existingAcronyms.has(t.acronym)
+    );
+    const chosenTpl = pool[0] ?? {
+      name: `Liga Independente ${div.shortName} ${state.year}`,
+      acronym: `LI${div.city}${String(state.year).slice(-2)}`,
+    };
+    existingAcronyms.add(chosenTpl.acronym);
+
+    const execName = generateIndependentLeagueExecName(
+      `ai-breakaway-${divId}-${state.year}-${bestCandidate.leader.id}`,
+      forbiddenNames
+    );
+    forbiddenNames.add(execName.toLowerCase());
+
+    const res = foundBreakawayLeague(state, bestCandidate.leader.id, {
+      name: chosenTpl.name,
+      acronym: chosenTpl.acronym,
+      holdingPresidentName: execName,
+      aiAuto: true,
+    });
+
+    if (res.ok) {
+      state = res.nextState;
+      foundedLeagueIds.push(state.divisions[divId].leagueId);
+    }
+  }
+
+  return { nextState: state, foundedLeagueIds };
 }
 
 /**

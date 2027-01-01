@@ -43,6 +43,7 @@ import {
   COUNCIL_STANCE_LABELS,
   buildInitialSchoolBoard,
 } from '../engine/schoolBoard';
+import { getCurrentPresidentFullSpan } from '../engine/presidentHistory';
 import { SchoolBoardPanel } from './SchoolBoardPanel';
 import { SchoolQuadraPanel } from './SchoolQuadraPanel';
 import { buildSchoolAlmanac } from '../data/schoolAlmanac';
@@ -877,11 +878,18 @@ export function SchoolsDirectoryView({
                             </span>
                           </div>
                           <div className="flex justify-between gap-2 border-t border-white/6 pt-1.5">
-                            <span className="text-[#98A0B3]">Mandato</span>
-                            <span className="font-mono tabular-nums text-[#C6CBD6]">
-                              {selectedSchool.presidentTermStartYear ?? state.year}–
-                              {selectedSchool.presidentTermEndYear ?? state.year + 2}
-                            </span>
+                            <span className="text-[#98A0B3]">Gestão / Mandato</span>
+                            {(() => {
+                              const presSpan = getCurrentPresidentFullSpan(selectedSchool, state.year);
+                              return (
+                                <span className="font-mono tabular-nums text-[#C6CBD6] text-right">
+                                  {presSpan.firstStartYear}–{presSpan.termEndYear}
+                                  {presSpan.termsCount > 1 ? (
+                                    <span className="ml-1 text-[#F2D675]">({presSpan.termsCount}º mand.)</span>
+                                  ) : null}
+                                </span>
+                              );
+                            })()}
                           </div>
                           <div className="flex justify-between gap-2">
                             <span className="text-[#98A0B3]">Conselho ({selectedLeague.acronym})</span>

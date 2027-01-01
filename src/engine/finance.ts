@@ -861,7 +861,11 @@ export function processMonthlySponsorProposals(
   }
 
   const playerManagedId =
-    !state.directorMode && state.playerRole !== 'carnavalesco' ? state.playerSchoolId : null;
+    !state.directorMode &&
+    state.playerRole !== 'carnavalesco' &&
+    !state.presidency?.councilOppositionMode
+      ? state.playerSchoolId
+      : null;
 
   const econ = getEconomyState(state);
   const econActivityFactor =

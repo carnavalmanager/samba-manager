@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { CityId, CrestMotif, DivisionId, GameState } from '../types/carnaval';
 import { getDivisionOrderForCity } from '../data/leagues';
+import { getLeagueDisplayAcronym } from '../engine/council';
 import { formatCurrency } from '../engine/scoring';
 import { SchoolCrest } from './SchoolCrest';
 
@@ -449,8 +450,8 @@ export function FoundSchoolModal({
                 <div className="mt-1 flex items-center justify-between gap-2 rounded-lg border border-[#252B3B] bg-[#11141C]/80 px-3 py-2 text-xs text-[#F1EFEA]">
                   <span className="truncate font-medium">
                     {city === 'RJ'
-                      ? `${activeDivision.name} (${activeDivision.leagueId})`
-                      : `${activeDivision.name} · Avaliação (${activeDivision.leagueId})`}
+                      ? `${activeDivision.name} (${getLeagueDisplayAcronym(state, activeDivision.leagueId)})`
+                      : `${activeDivision.name} · Avaliação (${getLeagueDisplayAcronym(state, activeDivision.leagueId)})`}
                   </span>
                   <Lock className="h-3.5 w-3.5 shrink-0 text-[#D4AF37]" />
                 </div>

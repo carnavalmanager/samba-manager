@@ -31,6 +31,7 @@ import {
   countActiveAltaCupulaRules,
   countConfiguredAltaCupulaRules,
   createDefaultAltaCupulaMod,
+  evaluateAltaCupulaSurvivalPressure,
   getAltaCupulaDivisionConfig,
   getAltaCupulaRemainingYears,
   getAltaCupulaRuleEndYear,
@@ -38,6 +39,7 @@ import {
   getMaxSafeShieldCount,
   isAltaCupulaRuleActive,
 } from '../engine/altaCupula';
+import { getLeagueDisplayAcronym } from '../engine/council';
 import { SchoolCrest } from './SchoolCrest';
 
 interface AltaCupulaEditorPanelProps {
@@ -555,7 +557,7 @@ export function AltaCupulaEditorPanel({
             <div className="min-w-0">
               <div className="text-sm font-semibold text-[#F7F5F0]">{division.name}</div>
               <div className="mt-0.5 font-mono text-[11px] tabular-nums text-[#8F98AD]">
-                {league?.acronym ?? division.leagueId} · {divSchools.length} escolas · {paradeNights}{' '}
+                {getLeagueDisplayAcronym(draft, division.leagueId)} · {divSchools.length} escolas · {paradeNights}{' '}
                 {paradeNights === 1 ? 'dia de desfile' : 'dias de desfile'} · {effectiveRelCount}{' '}
                 {effectiveRelCount === 1 ? 'vaga de rebaixamento' : 'vagas de rebaixamento'}
               </div>
@@ -668,6 +670,34 @@ export function AltaCupulaEditorPanel({
                   </button>
                 </div>
               </div>
+
+              {(() => {
+                const pressure = evaluateAltaCupulaSurvivalPressure(draft, division.id);
+                if (!divConfig.relegationShield.enabled || pressure.effectiveProtectedCount === 0) return null;
+                return (
+                  <div
+                    className={`sm:col-span-2 rounded-lg border px-3 py-2 text-[11px] leading-relaxed ${
+                      pressure.mobilized
+                        ? 'border-amber-500/45 bg-amber-500/10 text-amber-200'
+                        : 'border-[#252B3B] bg-[#11141C] text-[#98A0B3]'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-amber-100">
+                        Reação da IA na Plenária:{' '}
+                        {pressure.mobilized
+                          ? `Bloco de Sobrevivência MOBILIZADO (${pressure.unprotectedCount} escolas)`
+                          : 'Monitoramento diplomático'}
+                      </span>
+                      <span className="font-mono text-[10px] tabular-nums">
+                        Risco de queda das desprotegidas: {pressure.baseRelegationOddsPct}% →{' '}
+                        <strong className="text-amber-100">{pressure.compressedRelegationOddsPct}%</strong>
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] opacity-90">{pressure.summary}</p>
+                  </div>
+                );
+              })()}
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-[11px]">

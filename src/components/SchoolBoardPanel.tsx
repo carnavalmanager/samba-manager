@@ -18,6 +18,7 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  CounselorSuggestionType,
   ExecutiveDirectorProfile,
   FormerPresidentOppositionActionType,
   GameState,
@@ -25,8 +26,10 @@ import {
   VicePresidentProfile,
 } from '../types/carnaval';
 import {
+  COUNSELOR_SUGGESTION_META,
   COUNCIL_STANCE_LABELS,
   EXEC_PROFILE_LABELS,
+  MAX_COUNSELOR_SUGGESTIONS_PER_SEASON,
   MAX_OPPOSITION_ACTIONS_PER_SEASON,
   OPPOSITION_POSTURE_LABELS,
   PlayerBoardActionType,
@@ -34,6 +37,7 @@ import {
   VICE_PROFILE_LABELS,
   buildInitialSchoolBoard,
   computeSchoolBoardEffects,
+  getCounselorSuggestionAvailability,
   getPlayerBoardActionCost,
   getPlayerCouncilOppositionAvailability,
 } from '../engine/schoolBoard';
@@ -52,6 +56,10 @@ interface SchoolBoardPanelProps {
     schoolId: string,
     action: FormerPresidentOppositionActionType
   ) => { ok: boolean; message: string };
+  onSendCounselorSuggestion?: (
+    schoolId: string,
+    suggestionType: CounselorSuggestionType
+  ) => { ok: boolean; accepted: boolean; message: string };
 }
 
 function MeterBar({
@@ -96,6 +104,7 @@ export function SchoolBoardPanel({
   readOnly = false,
   onBoardAction,
   onCouncilOppositionAction,
+  onSendCounselorSuggestion,
 }: SchoolBoardPanelProps) {
   const school = state.schools[schoolId];
   const division = school ? state.divisions[school.divisionId] : undefined;
@@ -212,6 +221,17 @@ export function SchoolBoardPanel({
     if (!onCouncilOppositionAction) return;
     const res = onCouncilOppositionAction(school.id, action);
     setFeedback({ ok: res.ok, text: res.message });
+  };
+
+  const suggestionAvail =
+    isCouncilOppositionHere && formerSeat?.isPlayer
+      ? getCounselorSuggestionAvailability(state, school.id)
+      : null;
+
+  const triggerCounselorSuggestion = (suggestionType: CounselorSuggestionType) => {
+    if (!onSendCounselorSuggestion) return;
+    const res = onSendCounselorSuggestion(school.id, suggestionType);
+    setFeedback({ ok: res.ok && res.accepted, text: res.message });
   };
 
   const healthBadge =
@@ -637,6 +657,89 @@ export function SchoolBoardPanel({
                       </div>
                     </div>
                   )}
+
+                  {isCouncilOppositionHere &&
+                    formerSeat.isPlayer &&
+                    suggestionAvail &&
+                    onSendCounselorSuggestion && (
+                      <div className="border-t border-white/[0.06] pt-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-semibold text-sky-300">
+                            Sugestões Formais ao Presidente IA ({school.presidentName})
+                          </span>
+                          <span className="font-mono tabular-nums text-[#98A0B3]">
+                            {suggestionAvail.remaining}/{MAX_COUNSELOR_SUGGESTIONS_PER_SEASON} em{' '}
+                            {state.year}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#8A93A8]">
+                          Como conselheiro, você não executa funções presidenciais diretamente; pode
+                          enviar recomendações formais para o Presidente IA avaliar e decidir acatar.
+                        </p>
+                        <div className="space-y-1.5">
+                          {(
+                            [
+                              'reinforce_segment',
+                              'boost_barracao',
+                              'financial_discipline',
+                              'league_posture',
+                            ] as CounselorSuggestionType[]
+                          ).map((type) => {
+                            const meta = COUNSELOR_SUGGESTION_META[type];
+                            const alreadyUsed = suggestionAvail.usedTypesThisYear.includes(type);
+                            const enabled = suggestionAvail.canSuggest && !alreadyUsed;
+                            return (
+                              <div
+                                key={type}
+                                className="flex flex-col gap-1.5 rounded-md border border-[#222836] bg-[#11141C] px-3 py-2 sm:flex-row sm:items-center sm:justify-between"
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-xs font-medium text-[#F1EFEA]">
+                                    {meta.label}{' '}
+                                    <span className="text-[10px] font-normal text-sky-300">
+                                      · {meta.area}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-[#8A93A8]">{meta.shortDesc}</div>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={!enabled}
+                                  onClick={() => triggerCounselorSuggestion(type)}
+                                  className="shrink-0 rounded-md border border-sky-400/45 bg-sky-500/15 px-3 py-1.5 text-[11px] font-semibold text-sky-200 transition-colors hover:bg-sky-500/25 disabled:opacity-40 whitespace-nowrap cursor-pointer disabled:cursor-default"
+                                >
+                                  {alreadyUsed ? 'Enviada' : 'Enviar Sugestão'}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        {suggestionAvail.recentSuggestions.length > 0 && (
+                          <div className="space-y-1 pt-1">
+                            <div className="text-[10px] font-semibold uppercase tracking-wide text-[#7B849B]">
+                              Respostas da Presidência (IA)
+                            </div>
+                            {suggestionAvail.recentSuggestions.slice(0, 3).map((rec) => (
+                              <div
+                                key={rec.id}
+                                className="rounded border border-white/[0.06] bg-[#11141C] px-2.5 py-1.5 text-[11px]"
+                              >
+                                <span
+                                  className={
+                                    rec.accepted
+                                      ? 'font-semibold text-emerald-400'
+                                      : 'font-semibold text-amber-300'
+                                  }
+                                >
+                                  [{rec.year} · {rec.accepted ? 'Acatada' : 'Recusada'}]
+                                </span>{' '}
+                                <span className="text-[#C6CBD6]">{rec.aiResponse}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                 </div>
               );
             })()}

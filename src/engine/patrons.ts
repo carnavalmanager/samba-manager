@@ -190,12 +190,131 @@ export function getSchoolPatron(state: Pick<GameState, 'patrons'>, school: Schoo
 }
 
 /**
+ * Garante invariante estrita 1:1 entre patronos e escolas:
+ * - Nenhum patrono pode apadrinhar mais de 1 escola simultaneamente.
+ * - Nenhuma escola pode apontar para patrono inexistente ou já vinculado a outra escola.
+ * - Convites pendentes para escolas fora da 1ª/2ª divisão ou de patronos já ocupados são descartados.
+ */
+export function enforcePatronInvariants(state: GameState): GameState {
+  if (!state.patrons) return state;
+
+  const patrons: Record<string, Patron> = {};
+  for (const [id, p] of Object.entries(state.patrons)) {
+    patrons[id] = { ...p };
+  }
+  const schools: Record<string, School> = { ...state.schools };
+  let mutated = false;
+
+  // Passo 1: Mapeia escolas que alegam possuir cada patrono e resolve duplicatas
+  const schoolsClaimingPatron = new Map<string, School[]>();
+  for (const sc of Object.values(schools)) {
+    if (!sc.patronId) continue;
+    const patron = patrons[sc.patronId];
+    if (!patron) {
+      schools[sc.id] = { ...sc, patronId: null };
+      mutated = true;
+      continue;
+    }
+    const list = schoolsClaimingPatron.get(sc.patronId) ?? [];
+    list.push(sc);
+    schoolsClaimingPatron.set(sc.patronId, list);
+  }
+
+  // Passo 2: Para cada patrono, escolhe no máximo 1 escola legítima
+  const claimedSchools = new Set<string>();
+  for (const patron of Object.values(patrons)) {
+    const candidates = schoolsClaimingPatron.get(patron.id) ?? [];
+    let winner: School | null = null;
+
+    if (patron.activeSchoolId && schools[patron.activeSchoolId]) {
+      const active = schools[patron.activeSchoolId];
+      if (!claimedSchools.has(active.id) && (!active.patronId || active.patronId === patron.id)) {
+        winner = active;
+      }
+    }
+
+    if (!winner && candidates.length > 0) {
+      // Ordena priorizando 1ª/2ª divisão e maior prestígio
+      const sorted = [...candidates]
+        .filter((s) => !claimedSchools.has(s.id))
+        .sort((a, b) => {
+          const ta = state.divisions[a.divisionId]?.tier ?? 9;
+          const tb = state.divisions[b.divisionId]?.tier ?? 9;
+          if (ta !== tb) return ta - tb;
+          return b.prestige - a.prestige;
+        });
+      winner = sorted[0] ?? null;
+    }
+
+    // Limpa todas as escolas perdedoras que ainda apontavam para este patrono
+    for (const sc of candidates) {
+      if (!winner || sc.id !== winner.id) {
+        schools[sc.id] = { ...schools[sc.id], patronId: null };
+        mutated = true;
+      }
+    }
+
+    if (winner) {
+      claimedSchools.add(winner.id);
+      if (schools[winner.id].patronId !== patron.id) {
+        schools[winner.id] = { ...schools[winner.id], patronId: patron.id };
+        mutated = true;
+      }
+      if (patron.activeSchoolId !== winner.id) {
+        patrons[patron.id] = { ...patron, activeSchoolId: winner.id };
+        mutated = true;
+      }
+    } else if (patron.activeSchoolId !== null) {
+      patrons[patron.id] = {
+        ...patron,
+        activeSchoolId: null,
+        annualPayout: undefined,
+        relegatedGraceSeasonYear: undefined,
+      };
+      mutated = true;
+    }
+  }
+
+  // Passo 3: Varredura final garantindo que nenhuma escola aponte para patrono cuja activeSchoolId seja diferente
+  for (const sc of Object.values(schools)) {
+    if (!sc.patronId) continue;
+    const p = patrons[sc.patronId];
+    if (!p || p.activeSchoolId !== sc.id) {
+      schools[sc.id] = { ...sc, patronId: null };
+      mutated = true;
+    }
+  }
+
+  // Passo 4: Limpa convites pendentes inválidos (patrono ocupado, escola já apadrinhada ou divisão > 2)
+  const prevInvites = state.patronInvites ?? [];
+  const nextInvites = prevInvites.map((inv) => {
+    if (inv.status !== 'pending') return inv;
+    const p = patrons[inv.patronId];
+    const sc = schools[inv.schoolId];
+    const div = sc ? state.divisions[sc.divisionId] : undefined;
+    if (!p || !sc || !div || div.tier > 2 || p.activeSchoolId !== null || Boolean(sc.patronId)) {
+      mutated = true;
+      return { ...inv, status: 'declined' as const };
+    }
+    return inv;
+  });
+
+  if (!mutated) return state;
+  return {
+    ...state,
+    patrons,
+    schools,
+    patronInvites: nextInvites,
+  };
+}
+
+/**
  * Garante que o registro de contraventores (100% IA) esteja inicializado.
  * Compatível com saves antigos.
  */
 export function ensurePatronsState(state: GameState): GameState {
   if (state.patrons && Object.keys(state.patrons).length >= INITIAL_PATRON_SEEDS.length) {
-    return state;
+    return enforcePatronInvariants(state);
   }
 
   const patrons: Record<string, Patron> = { ...(state.patrons ?? {}) };
@@ -257,13 +376,13 @@ export function ensurePatronsState(state: GameState): GameState {
     };
   }
 
-  return {
+  return enforcePatronInvariants({
     ...state,
     patrons,
     patronInvites: state.patronInvites ?? [],
     patronIncidents: state.patronIncidents ?? [],
     schools: nextSchools,
-  };
+  });
 }
 
 /**
@@ -286,12 +405,17 @@ export function processAprilMayPatronInvites(
   const notes: string[] = [];
 
   const playerManagedId =
-    !state.directorMode && state.playerRole !== 'carnavalesco' ? state.playerSchoolId : null;
+    !state.directorMode &&
+    state.playerRole !== 'carnavalesco' &&
+    !state.presidency?.councilOppositionMode
+      ? state.playerSchoolId
+      : null;
   const patronMult = state.economy?.patronMultiplier ?? 1;
 
-  // 1. Convite para a escola do jogador (se ainda não tiver patrono nem convite pendente no ano)
+  // 1. Convite para a escola do jogador (somente 1ª ou 2ª divisão, sem patrono nem convite pendente)
   if (playerManagedId) {
     const ps = schools[playerManagedId];
+    const div = ps ? state.divisions[ps.divisionId] : undefined;
     const hasPendingThisYear = invites.some(
       (inv) => inv.schoolId === playerManagedId && inv.year === state.year && inv.status === 'pending'
     );
@@ -299,8 +423,7 @@ export function processAprilMayPatronInvites(
       (inv) => inv.schoolId === playerManagedId && inv.year === state.year && inv.month === monthIndex
     );
 
-    if (ps && !ps.patronId && !hasPendingThisYear && !alreadyInvitedSameMonth) {
-      const div = state.divisions[ps.divisionId];
+    if (ps && div && div.tier <= 2 && !ps.patronId && !hasPendingThisYear && !alreadyInvitedSameMonth) {
       const freePatrons = Object.values(patrons).filter(
         (p) =>
           p.city === ps.city &&
@@ -367,13 +490,15 @@ export function processAprilMayPatronInvites(
           s.id !== curSchool.id &&
           s.id !== playerManagedId &&
           !s.patronId &&
-          state.divisions[s.divisionId].tier <= (curDiv?.tier ?? 3) &&
+          (state.divisions[s.divisionId]?.tier ?? 9) <= 2 &&
+          (state.divisions[s.divisionId]?.tier ?? 9) <= (curDiv?.tier ?? 2) &&
           s.prestige >= curSchool.prestige + 4
       );
       if (betterTargets.length === 0) continue;
       betterTargets.sort((a, b) => b.prestige + b.community - (a.prestige + a.community));
       const nextTarget = betterTargets[0];
       const nextDiv = state.divisions[nextTarget.divisionId];
+      if (!nextDiv || nextDiv.tier > 2) continue;
       const payout = computePatronAnnualOffer(patron, nextTarget, nextDiv.tier, patronMult);
 
       schools[curSchool.id] = { ...curSchool, patronId: null };
@@ -387,6 +512,7 @@ export function processAprilMayPatronInvites(
         activeSchoolId: nextTarget.id,
         sponsoredSinceYear: state.year,
         annualPayout: payout,
+        relegatedGraceSeasonYear: undefined,
       };
 
       if (nextDiv.tier <= 2 || (curDiv && curDiv.tier <= 2)) {
@@ -402,7 +528,7 @@ export function processAprilMayPatronInvites(
     }
   }
 
-  // 2. IA: contraventores livres disputam ativamente escolas IA de destaque ou ascensão
+  // 2. IA: contraventores livres disputam EXCLUSIVAMENTE escolas da 1ª e 2ª divisões
   for (const patron of Object.values(patrons)) {
     if (patron.activeSchoolId) continue;
     if (patron.investigatedUntilYear && patron.investigatedUntilYear >= state.year) continue;
@@ -418,7 +544,7 @@ export function processAprilMayPatronInvites(
         s.city === patron.city &&
         s.id !== playerManagedId &&
         !s.patronId &&
-        state.divisions[s.divisionId].tier <= 4 &&
+        (state.divisions[s.divisionId]?.tier ?? 9) <= 2 &&
         s.prestige >= 52
     );
     if (candidates.length === 0) continue;
@@ -431,10 +557,11 @@ export function processAprilMayPatronInvites(
         (a.prestige * 1.25 + a.community + (a.lastSeasonMovement === 'promoted' ? 12 : 0))
     );
     const target = candidates[Math.floor(Math.random() * Math.min(6, candidates.length))];
-    if (!target) continue;
+    if (!target || schools[target.id]?.patronId) continue;
 
     // Escola IA decide aceitar ou recusar (avalia caixa, ambição de acesso/título e risco do patrono)
     const div = state.divisions[target.divisionId];
+    if (!div || div.tier > 2) continue;
     const cashTight = target.budget < div.baseBudget * 0.55;
     const promotedHype = target.lastSeasonMovement === 'promoted';
     const acceptChance = cashTight ? 0.82 : promotedHype ? 0.68 : 0.54;
@@ -446,11 +573,12 @@ export function processAprilMayPatronInvites(
       activeSchoolId: target.id,
       sponsoredSinceYear: state.year,
       annualPayout: payout,
+      relegatedGraceSeasonYear: undefined,
     };
     schools[target.id] = {
-      ...target,
+      ...schools[target.id],
       patronId: patron.id,
-      budget: target.budget + payout,
+      budget: schools[target.id].budget + payout,
     };
 
     if (div.tier <= 2) {
@@ -466,13 +594,13 @@ export function processAprilMayPatronInvites(
   }
 
   return {
-    nextState: {
+    nextState: enforcePatronInvariants({
       ...state,
       patrons,
       patronInvites: invites.slice(0, 20),
       schools,
       news: addedNews.length > 0 ? [...addedNews, ...state.news].slice(0, 60) : state.news,
-    },
+    }),
     notes,
   };
 }
@@ -487,7 +615,11 @@ export function processMonthlyPatronBarracaoSupport(
 ): GameState {
   if (monthIndex < 6 || monthIndex > 11 || !rawState.patrons) return rawState;
   const playerManagedId =
-    !rawState.directorMode && rawState.playerRole !== 'carnavalesco' ? rawState.playerSchoolId : null;
+    !rawState.directorMode &&
+    rawState.playerRole !== 'carnavalesco' &&
+    !rawState.presidency?.councilOppositionMode
+      ? rawState.playerSchoolId
+      : null;
   const schools: Record<string, School> = { ...rawState.schools };
   const addedNews: MarketNewsItem[] = [];
   let changed = false;
@@ -564,15 +696,29 @@ export function respondToPatronInvite(
     return { nextState: state, ok: false, message: 'Convite não encontrado ou já respondido.' };
   }
 
+  if (state.presidency?.councilOppositionMode && state.playerSchoolId === target.schoolId) {
+    return {
+      nextState: state,
+      ok: false,
+      message: 'Como Conselheiro, você não pode negociar apadrinhamentos — essa decisão cabe ao presidente eleito.',
+    };
+  }
+
   const school = state.schools[target.schoolId];
   const patron = state.patrons?.[target.patronId];
   if (!school || !patron) {
     return { nextState: state, ok: false, message: 'Escola ou patrono inválido.' };
   }
 
-  const nextInvites = invites.map((i) =>
-    i.id === inviteId ? { ...i, status: accept ? ('accepted' as const) : ('declined' as const) } : i
-  );
+  const nextInvites = invites.map((i) => {
+    if (i.id === inviteId) {
+      return { ...i, status: accept ? ('accepted' as const) : ('declined' as const) };
+    }
+    if (accept && i.status === 'pending' && (i.patronId === patron.id || i.schoolId === school.id)) {
+      return { ...i, status: 'declined' as const };
+    }
+    return i;
+  });
 
   if (!accept) {
     return {
@@ -583,6 +729,23 @@ export function respondToPatronInvite(
         patronInvites: nextInvites,
         lastSavedAt: new Date().toISOString(),
       },
+    };
+  }
+
+  const schoolDiv = state.divisions[school.divisionId];
+  if (!schoolDiv || schoolDiv.tier > 2) {
+    return {
+      nextState: { ...state, patronInvites: nextInvites },
+      ok: false,
+      message: 'Patronos só firmam novos apadrinhamentos com escolas da 1ª ou 2ª divisão.',
+    };
+  }
+
+  if (school.patronId && school.patronId !== patron.id) {
+    return {
+      nextState: { ...state, patronInvites: nextInvites },
+      ok: false,
+      message: `${school.shortName} já possui um patrono ativo.`,
     };
   }
 
@@ -599,6 +762,7 @@ export function respondToPatronInvite(
     activeSchoolId: school.id,
     sponsoredSinceYear: state.year,
     annualPayout: target.annualOffer,
+    relegatedGraceSeasonYear: undefined,
     fortune: Math.max(80_000_000, patron.fortune - target.annualOffer),
   };
 
@@ -612,7 +776,7 @@ export function respondToPatronInvite(
   return {
     ok: true,
     message: `Apadrinhamento aceito! ${patron.nickname} depositou ${formatCurrency(target.annualOffer)} na ${school.shortName}.`,
-    nextState: {
+    nextState: enforcePatronInvariants({
       ...state,
       patrons: { ...state.patrons!, [patron.id]: nextPatron },
       patronInvites: nextInvites,
@@ -629,7 +793,7 @@ export function respondToPatronInvite(
         ...state.news,
       ].slice(0, 60),
       lastSavedAt: new Date().toISOString(),
-    },
+    }),
   };
 }
 
@@ -641,6 +805,13 @@ export function breakPatronTies(
   schoolId: string
 ): { nextState: GameState; ok: boolean; message: string } {
   const state = ensurePatronsState(rawState);
+  if (state.presidency?.councilOppositionMode && state.playerSchoolId === schoolId) {
+    return {
+      nextState: state,
+      ok: false,
+      message: 'Como Conselheiro, você não pode encerrar contratos de patrocínio/patrono da escola.',
+    };
+  }
   const school = state.schools[schoolId];
   if (!school || !school.patronId) {
     return { nextState: state, ok: false, message: 'A escola não possui patrono ativo.' };
@@ -648,12 +819,17 @@ export function breakPatronTies(
   const patron = state.patrons?.[school.patronId];
   const nextPatrons = { ...state.patrons! };
   if (patron) {
-    nextPatrons[patron.id] = { ...patron, activeSchoolId: null, annualPayout: undefined };
+    nextPatrons[patron.id] = {
+      ...patron,
+      activeSchoolId: null,
+      annualPayout: undefined,
+      relegatedGraceSeasonYear: undefined,
+    };
   }
   return {
     ok: true,
     message: `Vínculo encerrado com ${patron?.nickname ?? 'o patrono'}. A escola volta a operar de forma independente.`,
-    nextState: {
+    nextState: enforcePatronInvariants({
       ...state,
       patrons: nextPatrons,
       schools: {
@@ -661,7 +837,7 @@ export function breakPatronTies(
         [schoolId]: { ...school, patronId: null },
       },
       lastSavedAt: new Date().toISOString(),
-    },
+    }),
   };
 }
 
@@ -678,6 +854,7 @@ export function rolloverPatronsForNextSeason(
   const patrons: Record<string, Patron> = { ...(prevPatrons ?? {}) };
   const nextSchools: Record<string, School> = { ...schools };
   const news: MarketNewsItem[] = [];
+  const claimedSchools = new Set<string>();
 
   for (const patron of Object.values(patrons)) {
     // Recompõe fortuna entre 100M e 200M
@@ -685,39 +862,112 @@ export function rolloverPatronsForNextSeason(
     let fortune = Math.min(200_000_000, Math.max(100_000_000, patron.fortune + growth));
 
     if (!patron.activeSchoolId) {
-      patrons[patron.id] = { ...patron, fortune };
+      patrons[patron.id] = {
+        ...patron,
+        fortune,
+        relegatedGraceSeasonYear: undefined,
+      };
       continue;
     }
 
     const school = nextSchools[patron.activeSchoolId];
-    if (!school || school.patronId !== patron.id) {
-      patrons[patron.id] = { ...patron, fortune, activeSchoolId: null, annualPayout: undefined };
+    if (!school || school.patronId !== patron.id || claimedSchools.has(school.id)) {
+      patrons[patron.id] = {
+        ...patron,
+        fortune,
+        activeSchoolId: null,
+        annualPayout: undefined,
+        relegatedGraceSeasonYear: undefined,
+      };
       continue;
     }
 
     const div = divisions[school.divisionId];
-    // Se a escola caiu muito de divisão ou perdeu muita reputação, patrono pode abandonar
-    if (school.lastSeasonMovement === 'relegated' && Math.random() < 0.35) {
-      patrons[patron.id] = { ...patron, fortune, activeSchoolId: null, annualPayout: undefined };
+    if (!div) {
+      patrons[patron.id] = {
+        ...patron,
+        fortune,
+        activeSchoolId: null,
+        annualPayout: undefined,
+        relegatedGraceSeasonYear: undefined,
+      };
+      nextSchools[school.id] = { ...school, patronId: null };
+      continue;
+    }
+
+    // Regra de divisão: patronos só se mantêm livremente na 1ª e 2ª divisões.
+    // Se a escola cair para a 3ª divisão ou inferior, o patrono permanece por 1 temporada de carência;
+    // se não conseguir voltar à 2ª divisão no ano seguinte, o vínculo é rompido automaticamente!
+    if (div.tier >= 3) {
+      if (!patron.relegatedGraceSeasonYear) {
+        // Inicia 1 temporada de carência para tentar devolver a escola à 2ª divisão
+        const rescuePayout = computePatronAnnualOffer(patron, school, div.tier, patronMultiplier);
+        fortune = Math.max(100_000_000, fortune - rescuePayout);
+        patrons[patron.id] = {
+          ...patron,
+          fortune,
+          annualPayout: rescuePayout,
+          relegatedGraceSeasonYear: nextYear,
+        };
+        nextSchools[school.id] = {
+          ...school,
+          budget: school.budget + rescuePayout,
+        };
+        claimedSchools.add(school.id);
+        news.push({
+          id: `news_pat_grace_${nextYear}_${patron.id}`,
+          year: nextYear,
+          city: school.city,
+          type: 'regulation',
+          headline: `${patron.nickname} dá voto de confiança de 1 temporada à ${school.shortName}`,
+          detail: `Mesmo na ${div.name}, o patrono decidiu permanecer por 1 temporada (aporte de ${formatCurrency(rescuePayout)}) para recolocar a escola na 2ª divisão — se não subir em ${nextYear}, romperá o vínculo.`,
+        });
+        continue;
+      }
+
+      // Já cumpriu a temporada de carência e não subiu de volta à 2ª divisão -> rompe automaticamente
+      patrons[patron.id] = {
+        ...patron,
+        fortune,
+        activeSchoolId: null,
+        annualPayout: undefined,
+        relegatedGraceSeasonYear: undefined,
+      };
       nextSchools[school.id] = { ...school, patronId: null };
       news.push({
-        id: `news_pat_drop_${nextYear}_${patron.id}`,
+        id: `news_pat_grace_end_${nextYear}_${patron.id}`,
         year: nextYear,
         city: school.city,
         type: 'regulation',
-        headline: `${patron.nickname} deixa o apadrinhamento da ${school.shortName}`,
-        detail: `Após o rebaixamento, o patrono decidiu encerrar os aportes financeiros na agremiação.`,
+        headline: `${patron.nickname} rompe apadrinhamento com a ${school.shortName}`,
+        detail: `Sem o retorno imediato à 2ª divisão após a temporada de carência, o patrono encerrou os aportes e voltou a observar escolas da elite e da 2ª divisão.`,
       });
       continue;
     }
 
+    // Na 1ª ou 2ª divisão: limpa eventual carência anterior e repassa aporte anual normalmente
     const payout = computePatronAnnualOffer(patron, school, div.tier, patronMultiplier);
     fortune = Math.max(100_000_000, fortune - payout);
-    patrons[patron.id] = { ...patron, fortune, annualPayout: payout };
+    patrons[patron.id] = {
+      ...patron,
+      fortune,
+      annualPayout: payout,
+      relegatedGraceSeasonYear: undefined,
+    };
     nextSchools[school.id] = {
       ...school,
       budget: school.budget + payout,
     };
+    claimedSchools.add(school.id);
+  }
+
+  // Varredura final para zerar qualquer escola com patronId órfão ou duplicado
+  for (const sc of Object.values(nextSchools)) {
+    if (!sc.patronId) continue;
+    const p = patrons[sc.patronId];
+    if (!p || p.activeSchoolId !== sc.id) {
+      nextSchools[sc.id] = { ...sc, patronId: null };
+    }
   }
 
   return { patrons, schools: nextSchools, news };

@@ -28,6 +28,7 @@ import { type FileAppealParams } from '../engine/appeals';
 import {
   PLENARY_MINUTES_RETENTION_YEARS,
   comparePoliticalStanding,
+  getLeagueDisplayAcronym,
   getSchoolInfluence,
   getSchoolPresidentName,
   getTopConsideredCouncilSchool,
@@ -228,7 +229,7 @@ export function CouncilView({
                     : 'text-[#98A0B3] hover:text-[#F1EFEA]'
                 }`}
               >
-                {lId}
+                {getLeagueDisplayAcronym(state, lId)}
                 {isMine && !state.directorMode ? ' · Sua' : ''}
               </button>
             );
@@ -252,13 +253,15 @@ export function CouncilView({
               <h2 className="mt-0.5 text-base font-semibold text-[#F7F5F0] sm:truncate">
                 {isCarnavalesco
                   ? 'Carnavalesco(a) · Apenas presidentes da Holding integram o Conselho'
-                  : !isPlayerInThisLeague
-                    ? `Você preside ${managedSchool.shortName} (${managedDiv.leagueId})`
-                    : playerIsTop
-                      ? `${getSchoolPresidentName(managedSchool)} · Conselheiro Decisor da Holding`
-                      : playerIsMember
-                        ? `${getSchoolPresidentName(managedSchool)} · Conselheiro (Holding ${league.acronym})`
-                        : `${getSchoolPresidentName(managedSchool)} · Fora da Holding / Conselho`}
+                  : state.presidency?.councilOppositionMode && !state.directorMode
+                    ? `Conselheiro Deliberativo (${managedSchool.shortName}) · Presidência da escola sob gestão da IA`
+                    : !isPlayerInThisLeague
+                      ? `Você preside ${managedSchool.shortName} (${getLeagueDisplayAcronym(state, managedDiv.leagueId)})`
+                      : playerIsTop
+                        ? `${getSchoolPresidentName(managedSchool)} · Conselheiro Decisor da Holding`
+                        : playerIsMember
+                          ? `${getSchoolPresidentName(managedSchool)} · Conselheiro (Holding ${league.acronym})`
+                          : `${getSchoolPresidentName(managedSchool)} · Fora da Holding / Conselho`}
               </h2>
               {topSchool && (
                 <p className="mt-0.5 text-xs text-[#98A0B3]">
@@ -273,7 +276,10 @@ export function CouncilView({
             </div>
           </div>
 
-          {isPlayerInThisLeague && !state.directorMode && !isCarnavalesco && (
+          {isPlayerInThisLeague &&
+            !state.directorMode &&
+            !isCarnavalesco &&
+            !state.presidency?.councilOppositionMode && (
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"

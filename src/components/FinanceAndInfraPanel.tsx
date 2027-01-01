@@ -306,11 +306,16 @@ export function FinanceAndInfraPanel({
                 Fortuna: <strong className="text-[#F2D675]">{formatCurrency(patron.fortune)}</strong> ·
                 Repasse anual: <strong className="text-emerald-400">{formatCurrency(patron.annualPayout ?? 0)}</strong>
               </div>
+              {patron.relegatedGraceSeasonYear && (
+                <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+                  Temporada de carência ({patron.relegatedGraceSeasonYear}): na 3ª divisão ou inferior, o patrono permanece por 1 temporada para tentar o acesso; se a escola não subir, o vínculo se encerra automaticamente.
+                </div>
+              )}
               <div className="text-[11px] text-[#7B849B]">{patron.bio}</div>
             </div>
           ) : (
             <p className="mt-3 text-xs text-[#98A0B3]">
-              A {school.shortName} atua de forma independente. Convites de patronos (100% IA, fortunas entre R$ 100M e R$ 200M) chegam após as apurações nos meses de <strong>Abril e Maio</strong> conforme a reputação da escola.
+              A {school.shortName} atua de forma independente. Convites de patronos (100% IA, exclusivos por escola e focados apenas na <strong>1ª e 2ª divisões</strong>) chegam após as apurações nos meses de <strong>Abril e Maio</strong>.
             </p>
           )}
         </div>

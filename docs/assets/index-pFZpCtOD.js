@@ -24521,6 +24521,10 @@ function computeLiveStandings(results, regulation, city, revealedCount, includeP
 	return rows;
 }
 // src/engine/schoolBoard.ts
+/**
+* @license
+* SPDX-License-Identifier: Apache-2.0
+*/
 function clamp$11(v, min, max) {
 	return Math.max(min, Math.min(max, v));
 }
@@ -25624,10 +25628,262 @@ function performPlayerCouncilOppositionAction(state, schoolId, action) {
 		message
 	};
 }
+var COUNSELOR_SUGGESTION_META = {
+	reinforce_segment: {
+		label: "Sugerir reforço de segmento",
+		shortDesc: "Recomenda ao Presidente IA contratar um nome mais forte para o segmento mais carente da escola.",
+		area: "Mercado & Segmentos"
+	},
+	boost_barracao: {
+		label: "Sugerir aceleração no barracão",
+		shortDesc: "Recomenda ao Presidente IA liberar verba extra para acelerar alegorias e fantasias.",
+		area: "Barracão"
+	},
+	financial_discipline: {
+		label: "Sugerir ajuste fiscal",
+		shortDesc: "Recomenda ao Presidente IA conter gastos, reforçar rigor fiscal e buscar equilíbrio de caixa.",
+		area: "Finanças"
+	},
+	league_posture: {
+		label: "Sugerir articulação na liga",
+		shortDesc: "Recomenda ao Presidente IA melhorar diplomacia com coirmãs e peso político no Conselho da liga.",
+		area: "Política & Liga"
+	}
+};
+function getCounselorSuggestionAvailability(state, schoolId) {
+	const school = state.schools[schoolId];
+	const seat = (school?.internalBoard?.deliberativeCouncil)?.formerPresidentSeat ?? null;
+	const isPlayerCounselor = Boolean(school) && state.playerSchoolId === schoolId && Boolean(state.presidency?.councilOppositionMode) && !state.presidency?.councilElectionPending;
+	if (!school || !isPlayerCounselor) return {
+		canSuggest: false,
+		remaining: 0,
+		usedTypesThisYear: [],
+		recentSuggestions: seat?.suggestionsSent ?? []
+	};
+	const allSent = seat?.suggestionsSent ?? [];
+	const thisYearSent = allSent.filter((s) => s.year === state.year);
+	const remaining = Math.max(0, 2 - thisYearSent.length);
+	return {
+		canSuggest: remaining > 0 && (state.phase === "preparation" || state.phase === "offseason"),
+		remaining,
+		usedTypesThisYear: thisYearSent.map((s) => s.type),
+		recentSuggestions: allSent.slice(0, 8)
+	};
+}
 /**
-* @license
-* SPDX-License-Identifier: Apache-2.0
+* Envia uma sugestão formal do jogador (Conselheiro Deliberativo) ao Presidente IA da escola.
+* O Presidente IA avalia sua força política, caixa e urgência — podendo acatar e executar a medida
+* por conta própria ou recusar mantendo sua autonomia executiva.
 */
+function sendCounselorSuggestionToAiPresident(state, schoolId, suggestionType) {
+	const school = state.schools[schoolId];
+	if (!school) return {
+		nextState: state,
+		ok: false,
+		accepted: false,
+		message: "Escola não encontrada."
+	};
+	const div = state.divisions[school.divisionId];
+	const avail = getCounselorSuggestionAvailability(state, schoolId);
+	if (!state.presidency?.councilOppositionMode || state.playerSchoolId !== schoolId) return {
+		nextState: state,
+		ok: false,
+		accepted: false,
+		message: "Apenas conselheiros em mandato podem enviar recomendações ao Presidente IA."
+	};
+	if (state.presidency.councilElectionPending) return {
+		nextState: state,
+		ok: false,
+		accepted: false,
+		message: "Resolva primeiro a eleição da escola antes de enviar novas recomendações."
+	};
+	if (!avail.canSuggest) return {
+		nextState: state,
+		ok: false,
+		accepted: false,
+		message: `Você já enviou suas 2 sugestões formais nesta temporada.`
+	};
+	if (avail.usedTypesThisYear.includes(suggestionType)) return {
+		nextState: state,
+		ok: false,
+		accepted: false,
+		message: "Você já protocolou uma recomendação nesta área nesta temporada."
+	};
+	const workingSchool = structuredClone(school);
+	if (!workingSchool.internalBoard) workingSchool.internalBoard = buildInitialSchoolBoard(workingSchool, div, state.year);
+	const board = workingSchool.internalBoard;
+	const co = board.deliberativeCouncil;
+	if (!co.formerPresidentSeat || !co.formerPresidentSeat.isPlayer) {
+		const electedSeat = co.electedFormerPresidents?.find((c) => c.isPlayer);
+		const expiresAt = electedSeat?.termEndYear ?? state.presidency.councilSeatExpiresYear ?? state.presidency.termEndYear ?? state.year + 3;
+		co.formerPresidentSeat = {
+			personName: electedSeat?.personName || state.presidency.formerPresidentName || "Você (Conselheiro)",
+			isPlayer: true,
+			previousTermStartYear: state.presidency.termStartYear ?? Math.max(2020, state.year - 3),
+			previousTermEndYear: state.presidency.termEndYear ?? state.year - 1,
+			electionLostYear: state.year - 1,
+			expiresAtElectionYear: expiresAt,
+			status: electedSeat ? "elected_councilor" : "temporary_automatic",
+			hasVoice: true,
+			hasVote: true,
+			oppositionInfluence: electedSeat?.influence ?? clamp$11(state.presidency.approval ?? 62, 35, 92),
+			fiscalPressure: 8,
+			posture: "fiscalizacao_tecnica",
+			auditsTriggered: 0,
+			lastStatement: "Atuando como Conselheiro Deliberativo na fiscalização e proposição de medidas.",
+			suggestionsSent: []
+		};
+	}
+	const seat = co.formerPresidentSeat;
+	const aiPresident = workingSchool.presidentName || "Presidente da Escola";
+	const hasCrisis = Boolean(workingSchool.financialCrisis && !workingSchool.financialCrisis.settled);
+	const lowCash = workingSchool.budget < (div?.baseBudget ?? 1e5) * .25;
+	let acceptProb = .48 + (seat.oppositionInfluence - 50) * .006 + (65 - co.governmentSupportPct) * .005;
+	if (suggestionType === "financial_discipline" && (hasCrisis || workingSchool.budget < 0)) acceptProb += .22;
+	if (suggestionType === "boost_barracao" && workingSchool.preparation.alegoriasProgress < 75 && !lowCash) acceptProb += .16;
+	if (suggestionType === "boost_barracao" && lowCash) acceptProb -= .28;
+	if (suggestionType === "reinforce_segment" && lowCash) acceptProb -= .18;
+	if (suggestionType === "league_posture") acceptProb += .1;
+	acceptProb = clamp$11(acceptProb, .18, .92);
+	const accepted = hashSeed$5(`sug-${state.year}-${state.week}-${schoolId}-${suggestionType}-${seat.suggestionsSent?.length ?? 0}`) % 1e3 / 1e3 < acceptProb;
+	const nextSchools = { ...state.schools };
+	const nextPros = { ...state.professionals };
+	let nextCouncils = state.councils;
+	let aiResponse = "";
+	if (accepted) {
+		if (suggestionType === "reinforce_segment") {
+			const currentByRole = /* @__PURE__ */ new Map();
+			for (const p of Object.values(nextPros)) if (p.schoolId === schoolId) currentByRole.set(p.role, p);
+			const rolesSorted = [...ALL_STAFF_ROLES].filter((r) => !(r === "carnavalesco" && (currentByRole.get(r)?.contractYears ?? 0) > 0 && state.week >= 3)).map((role) => ({
+				role,
+				curr: currentByRole.get(role) ?? null
+			})).sort((a, b) => (a.curr?.overall ?? 0) - (b.curr?.overall ?? 0));
+			let hiredMsg = "";
+			for (const slot of rolesSorted) {
+				const minOvr = (slot.curr?.overall ?? 50) + 2;
+				const candidate = Object.values(nextPros).filter((p) => !p.schoolId && p.role === slot.role && p.id !== "pro_player_carnavalesco" && p.overall >= minOvr && p.salary <= Math.max(4e4, workingSchool.annualRevenue * .28)).sort((a, b) => b.overall - a.overall)[0];
+				if (candidate && workingSchool.budget >= candidate.salary * .4) {
+					if (slot.curr) nextPros[slot.curr.id] = {
+						...slot.curr,
+						schoolId: null,
+						contractYears: 0
+					};
+					nextPros[candidate.id] = {
+						...candidate,
+						schoolId,
+						contractYears: 2,
+						renewedInYear: state.year
+					};
+					workingSchool.budget -= Math.round(candidate.salary * .35);
+					hiredMsg = `${aiPresident} acatou sua recomendação e contratou ${candidate.name} (${STAFF_ROLE_LABELS[slot.role]}, OVR ${candidate.overall}) para reforçar a equipe.`;
+					break;
+				}
+			}
+			if (hiredMsg) aiResponse = hiredMsg;
+			else {
+				workingSchool.community = clamp$11(workingSchool.community + 2, 10, 100);
+				workingSchool.preparation = {
+					...workingSchool.preparation,
+					ensaiosCount: Math.min(12, workingSchool.preparation.ensaiosCount + 1)
+				};
+				aiResponse = `${aiPresident} acatou a sugestão e promoveu ajuste técnico interno nos segmentos (sem alvo livre superior no orçamento), elevando entrosamento e ensaios.`;
+			}
+		} else if (suggestionType === "boost_barracao") {
+			const spend = Math.min(Math.max(12e3, Math.round((div?.baseBudget ?? 1e5) * .06)), Math.max(0, Math.round(workingSchool.budget * .22)));
+			if (spend > 0) workingSchool.budget -= spend;
+			const gain = spend > 0 ? 9 : 5;
+			workingSchool.preparation = {
+				...workingSchool.preparation,
+				alegoriasProgress: Math.min(100, workingSchool.preparation.alegoriasProgress + gain),
+				fantasiasProgress: Math.min(100, workingSchool.preparation.fantasiasProgress + gain)
+			};
+			aiResponse = `${aiPresident} acolheu a recomendação e autorizou mutirão extra no barracão (+${gain}% em alegorias e fantasias).`;
+		} else if (suggestionType === "financial_discipline") {
+			co.fiscalRigor = clamp$11(co.fiscalRigor + 5, 50, 98);
+			const savedCash = Math.max(1e4, Math.round((div?.baseBudget ?? 1e5) * .05));
+			workingSchool.budget += savedCash;
+			board.executiveBoard.financialControl = clamp$11(board.executiveBoard.financialControl + 2, 48, 98);
+			aiResponse = `${aiPresident} acatou o alerta fiscal, cortou despesas acessórias (+R$ ${savedCash.toLocaleString("pt-BR")} em caixa) e elevou o rigor fiscal para ${co.fiscalRigor}.`;
+		} else {
+			const peers = Object.values(nextSchools).filter((s) => s.id !== schoolId && s.divisionId === workingSchool.divisionId).slice(0, 5);
+			const nextDip = { ...workingSchool.diplomacy ?? {} };
+			for (const peer of peers) {
+				const cur = nextDip[peer.id] ?? 54;
+				nextDip[peer.id] = clamp$11(cur + 5, 0, 100);
+				nextSchools[peer.id] = {
+					...peer,
+					diplomacy: {
+						...peer.diplomacy ?? {},
+						[schoolId]: clamp$11((peer.diplomacy?.[schoolId] ?? 54) + 5, 0, 100)
+					}
+				};
+			}
+			workingSchool.diplomacy = nextDip;
+			workingSchool.politicalInfluence = clamp$11((workingSchool.politicalInfluence ?? 55) + 3, 10, 99);
+			if (div && nextCouncils?.[div.leagueId]?.president) {
+				const council = nextCouncils[div.leagueId];
+				const councilPres = council.president;
+				const curRel = councilPres.relationsBySchool?.[schoolId] ?? 55;
+				nextCouncils = {
+					...nextCouncils,
+					[div.leagueId]: {
+						...council,
+						president: {
+							...councilPres,
+							relationsBySchool: {
+								...councilPres.relationsBySchool ?? {},
+								[schoolId]: clamp$11(curRel + 4, 0, 100)
+							}
+						}
+					}
+				};
+			}
+			aiResponse = `${aiPresident} acatou a orientação política e abriu rodada diplomática na liga (+5 relação com coirmãs, +3 influência política).`;
+		}
+		seat.oppositionInfluence = clamp$11(seat.oppositionInfluence + 3, 24, 96);
+		co.governmentSupportPct = clamp$11(co.governmentSupportPct + 2, 20, 95);
+	} else {
+		aiResponse = suggestionType === "boost_barracao" && lowCash ? `${aiPresident} recusou a aceleração do barracão alegando caixa apertado e prioridade ao cronograma próprio da diretoria.` : `${aiPresident} agradeceu o parecer do Conselho, mas manteve autonomia executiva e decidiu seguir o plano original da presidência.`;
+		seat.oppositionInfluence = clamp$11(seat.oppositionInfluence + 1, 24, 96);
+	}
+	const record = {
+		id: `sug_${state.year}_${state.week}_${suggestionType}_${Date.now()}`,
+		year: state.year,
+		month: state.week,
+		type: suggestionType,
+		label: COUNSELOR_SUGGESTION_META[suggestionType].label,
+		accepted,
+		aiResponse
+	};
+	seat.suggestionsUsedYear = state.year;
+	seat.suggestionsSent = [record, ...seat.suggestionsSent ?? []].slice(0, 10);
+	seat.lastStatement = `Protocolou sugestão formal (${COUNSELOR_SUGGESTION_META[suggestionType].label}): ${accepted ? "acatada" : "recusada"} por ${aiPresident}.`;
+	co.stance = deriveCouncilStance(co.governmentSupportPct);
+	board.chronicle = [`${state.year}: [Sugestão do Conselheiro ${seat.personName}] ${aiResponse}`, ...board.chronicle].slice(0, 10);
+	board.governanceHealth = computeBoardGovernanceHealth(board);
+	nextSchools[schoolId] = workingSchool;
+	const newsItem = accepted ? {
+		id: `news_counselor_sug_${state.year}_${schoolId}_${Date.now()}`,
+		year: state.year,
+		city: workingSchool.city,
+		type: "regulation",
+		headline: `${workingSchool.shortName}: ${aiPresident} acata recomendação do conselheiro ${seat.personName}`,
+		detail: aiResponse
+	} : null;
+	return {
+		nextState: {
+			...state,
+			schools: nextSchools,
+			professionals: nextPros,
+			councils: nextCouncils,
+			news: newsItem ? [newsItem, ...state.news].slice(0, 60) : state.news,
+			lastSavedAt: (/* @__PURE__ */ new Date()).toISOString()
+		},
+		ok: true,
+		accepted,
+		message: aiResponse
+	};
+}
 // src/engine/market.ts
 /**
 * @license
@@ -27359,7 +27615,7 @@ function runMidSeasonMarketPressureAI(state) {
 	let extraWars = 0;
 	let hottestRole = prevHeat.hottestRole;
 	let lastHeadline = prevHeat.headline;
-	const playerSchoolId = state.playerRole === "carnavalesco" ? null : state.playerSchoolId;
+	const playerSchoolId = state.playerRole === "carnavalesco" || state.presidency?.councilOppositionMode ? null : state.playerSchoolId;
 	const protectedProId = state.playerRole === "carnavalesco" ? state.carnavalescoCareer?.proId ?? "pro_player_carnavalesco" : null;
 	const protectedCarnSchoolId = state.playerRole === "carnavalesco" && state.playerSchoolId && state.carnavalescoCareer && !state.carnavalescoCareer.isDismissed && !state.carnavalescoCareer.isFreeAgent ? state.playerSchoolId : null;
 	const existingPendingIds = new Set(nextPoachOffers.filter((o) => o.status === "pending").map((o) => o.professionalId));
@@ -27936,7 +28192,7 @@ function respondToStaffPoachOffer(state, offerId, matchSalary) {
 function processPostApuracaoAiSegmentChanges(state) {
 	const nextPros = {};
 	for (const [id, p] of Object.entries(state.professionals)) nextPros[id] = { ...p };
-	const playerPresSchoolId = !state.directorMode && (state.playerRole ?? "president") === "president" ? state.playerSchoolId : null;
+	const playerPresSchoolId = !state.directorMode && (state.playerRole ?? "president") === "president" && !state.presidency?.councilOppositionMode ? state.playerSchoolId : null;
 	const isCarnavalescoMode = state.playerRole === "carnavalesco";
 	const protectedProId = isCarnavalescoMode ? state.carnavalescoCareer?.proId ?? "pro_player_carnavalesco" : null;
 	const protectedCarnSchoolId = isCarnavalescoMode && state.playerSchoolId && state.carnavalescoCareer && !state.carnavalescoCareer.isDismissed && !state.carnavalescoCareer.isFreeAgent ? state.playerSchoolId : null;
@@ -29496,7 +29752,7 @@ function poachRivalMspbApprentice(state, buyerSchoolId, fromSchoolId, apprentice
 */
 function processPostApuracaoAiAcademyPromotions(state) {
 	let next = ensureMspbAcademiesState(state);
-	const playerManagedSchoolId = next.playerRole === "carnavalesco" ? null : next.playerSchoolId;
+	const playerManagedSchoolId = next.playerRole === "carnavalesco" || next.presidency?.councilOppositionMode ? null : next.playerSchoolId;
 	const allSchoolIds = Object.keys(next.schools);
 	let aiPoachesThisCycle = 0;
 	for (const schoolId of allSchoolIds) {
@@ -37342,7 +37598,7 @@ function processMonthlySponsorProposals(state, monthIndex) {
 		}
 		if (p.status === "pending" || p.status === "accepted") nextProposals.push(p);
 	}
-	const playerManagedId = !state.directorMode && state.playerRole !== "carnavalesco" ? state.playerSchoolId : null;
+	const playerManagedId = !state.directorMode && state.playerRole !== "carnavalesco" && !state.presidency?.councilOppositionMode ? state.playerSchoolId : null;
 	const econ = getEconomyState(state);
 	const econActivityFactor = econ.regime === "crise" ? .62 : econ.regime === "alta" ? .8 : econ.regime === "deflacao" || econ.regime === "estavel" ? 1.16 : .98;
 	const isInHolding = (schoolId, leagueId) => Boolean(state.councils?.[leagueId]?.eliteHolding?.members.some((m) => m.schoolId === schoolId));
@@ -42691,11 +42947,118 @@ function getSchoolPatron(state, school) {
 	return p;
 }
 /**
+* Garante invariante estrita 1:1 entre patronos e escolas:
+* - Nenhum patrono pode apadrinhar mais de 1 escola simultaneamente.
+* - Nenhuma escola pode apontar para patrono inexistente ou já vinculado a outra escola.
+* - Convites pendentes para escolas fora da 1ª/2ª divisão ou de patronos já ocupados são descartados.
+*/
+function enforcePatronInvariants(state) {
+	if (!state.patrons) return state;
+	const patrons = {};
+	for (const [id, p] of Object.entries(state.patrons)) patrons[id] = { ...p };
+	const schools = { ...state.schools };
+	let mutated = false;
+	const schoolsClaimingPatron = /* @__PURE__ */ new Map();
+	for (const sc of Object.values(schools)) {
+		if (!sc.patronId) continue;
+		if (!patrons[sc.patronId]) {
+			schools[sc.id] = {
+				...sc,
+				patronId: null
+			};
+			mutated = true;
+			continue;
+		}
+		const list = schoolsClaimingPatron.get(sc.patronId) ?? [];
+		list.push(sc);
+		schoolsClaimingPatron.set(sc.patronId, list);
+	}
+	const claimedSchools = /* @__PURE__ */ new Set();
+	for (const patron of Object.values(patrons)) {
+		const candidates = schoolsClaimingPatron.get(patron.id) ?? [];
+		let winner = null;
+		if (patron.activeSchoolId && schools[patron.activeSchoolId]) {
+			const active = schools[patron.activeSchoolId];
+			if (!claimedSchools.has(active.id) && (!active.patronId || active.patronId === patron.id)) winner = active;
+		}
+		if (!winner && candidates.length > 0) winner = [...candidates].filter((s) => !claimedSchools.has(s.id)).sort((a, b) => {
+			const ta = state.divisions[a.divisionId]?.tier ?? 9;
+			const tb = state.divisions[b.divisionId]?.tier ?? 9;
+			if (ta !== tb) return ta - tb;
+			return b.prestige - a.prestige;
+		})[0] ?? null;
+		for (const sc of candidates) if (!winner || sc.id !== winner.id) {
+			schools[sc.id] = {
+				...schools[sc.id],
+				patronId: null
+			};
+			mutated = true;
+		}
+		if (winner) {
+			claimedSchools.add(winner.id);
+			if (schools[winner.id].patronId !== patron.id) {
+				schools[winner.id] = {
+					...schools[winner.id],
+					patronId: patron.id
+				};
+				mutated = true;
+			}
+			if (patron.activeSchoolId !== winner.id) {
+				patrons[patron.id] = {
+					...patron,
+					activeSchoolId: winner.id
+				};
+				mutated = true;
+			}
+		} else if (patron.activeSchoolId !== null) {
+			patrons[patron.id] = {
+				...patron,
+				activeSchoolId: null,
+				annualPayout: void 0,
+				relegatedGraceSeasonYear: void 0
+			};
+			mutated = true;
+		}
+	}
+	for (const sc of Object.values(schools)) {
+		if (!sc.patronId) continue;
+		const p = patrons[sc.patronId];
+		if (!p || p.activeSchoolId !== sc.id) {
+			schools[sc.id] = {
+				...sc,
+				patronId: null
+			};
+			mutated = true;
+		}
+	}
+	const nextInvites = (state.patronInvites ?? []).map((inv) => {
+		if (inv.status !== "pending") return inv;
+		const p = patrons[inv.patronId];
+		const sc = schools[inv.schoolId];
+		const div = sc ? state.divisions[sc.divisionId] : void 0;
+		if (!p || !sc || !div || div.tier > 2 || p.activeSchoolId !== null || Boolean(sc.patronId)) {
+			mutated = true;
+			return {
+				...inv,
+				status: "declined"
+			};
+		}
+		return inv;
+	});
+	if (!mutated) return state;
+	return {
+		...state,
+		patrons,
+		schools,
+		patronInvites: nextInvites
+	};
+}
+/**
 * Garante que o registro de contraventores (100% IA) esteja inicializado.
 * Compatível com saves antigos.
 */
 function ensurePatronsState(state) {
-	if (state.patrons && Object.keys(state.patrons).length >= INITIAL_PATRON_SEEDS.length) return state;
+	if (state.patrons && Object.keys(state.patrons).length >= INITIAL_PATRON_SEEDS.length) return enforcePatronInvariants(state);
 	const patrons = { ...state.patrons ?? {} };
 	for (const seed of INITIAL_PATRON_SEEDS) if (!patrons[seed.id]) patrons[seed.id] = {
 		...seed,
@@ -42738,13 +43101,13 @@ function ensurePatronsState(state) {
 			patronId: patron.id
 		};
 	}
-	return {
+	return enforcePatronInvariants({
 		...state,
 		patrons,
 		patronInvites: state.patronInvites ?? [],
 		patronIncidents: state.patronIncidents ?? [],
 		schools: nextSchools
-	};
+	});
 }
 /**
 * Evento de convite de contraventores nos meses de Abril (mês 2) e Maio (mês 3),
@@ -42761,14 +43124,14 @@ function processAprilMayPatronInvites(rawState, monthIndex) {
 	const invites = [...state.patronInvites ?? []];
 	const addedNews = [];
 	const notes = [];
-	const playerManagedId = !state.directorMode && state.playerRole !== "carnavalesco" ? state.playerSchoolId : null;
+	const playerManagedId = !state.directorMode && state.playerRole !== "carnavalesco" && !state.presidency?.councilOppositionMode ? state.playerSchoolId : null;
 	const patronMult = state.economy?.patronMultiplier ?? 1;
 	if (playerManagedId) {
 		const ps = schools[playerManagedId];
+		const div = ps ? state.divisions[ps.divisionId] : void 0;
 		const hasPendingThisYear = invites.some((inv) => inv.schoolId === playerManagedId && inv.year === state.year && inv.status === "pending");
 		const alreadyInvitedSameMonth = invites.some((inv) => inv.schoolId === playerManagedId && inv.year === state.year && inv.month === monthIndex);
-		if (ps && !ps.patronId && !hasPendingThisYear && !alreadyInvitedSameMonth) {
-			const div = state.divisions[ps.divisionId];
+		if (ps && div && div.tier <= 2 && !ps.patronId && !hasPendingThisYear && !alreadyInvitedSameMonth) {
 			const freePatrons = Object.values(patrons).filter((p) => p.city === ps.city && !p.activeSchoolId && (!p.investigatedUntilYear || p.investigatedUntilYear < state.year));
 			const repChance = ps.prestige >= 85 ? .78 : ps.prestige >= 70 ? .58 : ps.prestige >= 55 ? .4 : .24;
 			if (freePatrons.length > 0 && Math.random() < repChance) {
@@ -42802,11 +43165,12 @@ function processAprilMayPatronInvites(rawState, monthIndex) {
 		if (!curSchool) continue;
 		const curDiv = state.divisions[curSchool.divisionId];
 		if (!(curSchool.lastSeasonMovement === "relegated" || curSchool.financialCrisis && !curSchool.financialCrisis.settled || curDiv && curDiv.tier >= 3 && patron.fortune >= 15e7) || Math.random() > .24) continue;
-		const betterTargets = Object.values(schools).filter((s) => s.city === patron.city && s.id !== curSchool.id && s.id !== playerManagedId && !s.patronId && state.divisions[s.divisionId].tier <= (curDiv?.tier ?? 3) && s.prestige >= curSchool.prestige + 4);
+		const betterTargets = Object.values(schools).filter((s) => s.city === patron.city && s.id !== curSchool.id && s.id !== playerManagedId && !s.patronId && (state.divisions[s.divisionId]?.tier ?? 9) <= 2 && (state.divisions[s.divisionId]?.tier ?? 9) <= (curDiv?.tier ?? 2) && s.prestige >= curSchool.prestige + 4);
 		if (betterTargets.length === 0) continue;
 		betterTargets.sort((a, b) => b.prestige + b.community - (a.prestige + a.community));
 		const nextTarget = betterTargets[0];
 		const nextDiv = state.divisions[nextTarget.divisionId];
+		if (!nextDiv || nextDiv.tier > 2) continue;
 		const payout = computePatronAnnualOffer(patron, nextTarget, nextDiv.tier, patronMult);
 		schools[curSchool.id] = {
 			...curSchool,
@@ -42821,7 +43185,8 @@ function processAprilMayPatronInvites(rawState, monthIndex) {
 			...patron,
 			activeSchoolId: nextTarget.id,
 			sponsoredSinceYear: state.year,
-			annualPayout: payout
+			annualPayout: payout,
+			relegatedGraceSeasonYear: void 0
 		};
 		if (nextDiv.tier <= 2 || curDiv && curDiv.tier <= 2) addedNews.push({
 			id: `news_pat_switch_${state.year}_${monthIndex}_${patron.id}`,
@@ -42837,12 +43202,13 @@ function processAprilMayPatronInvites(rawState, monthIndex) {
 		if (patron.investigatedUntilYear && patron.investigatedUntilYear >= state.year) continue;
 		if (Math.random() > .58) continue;
 		if (invites.some((i) => i.patronId === patron.id && i.year === state.year && i.status === "pending")) continue;
-		const candidates = Object.values(schools).filter((s) => s.city === patron.city && s.id !== playerManagedId && !s.patronId && state.divisions[s.divisionId].tier <= 4 && s.prestige >= 52);
+		const candidates = Object.values(schools).filter((s) => s.city === patron.city && s.id !== playerManagedId && !s.patronId && (state.divisions[s.divisionId]?.tier ?? 9) <= 2 && s.prestige >= 52);
 		if (candidates.length === 0) continue;
 		candidates.sort((a, b) => b.prestige * 1.25 + b.community + (b.lastSeasonMovement === "promoted" ? 12 : 0) - (a.prestige * 1.25 + a.community + (a.lastSeasonMovement === "promoted" ? 12 : 0)));
 		const target = candidates[Math.floor(Math.random() * Math.min(6, candidates.length))];
-		if (!target) continue;
+		if (!target || schools[target.id]?.patronId) continue;
 		const div = state.divisions[target.divisionId];
+		if (!div || div.tier > 2) continue;
 		const cashTight = target.budget < div.baseBudget * .55;
 		const promotedHype = target.lastSeasonMovement === "promoted";
 		if (Math.random() > (cashTight ? .82 : promotedHype ? .68 : .54)) continue;
@@ -42851,12 +43217,13 @@ function processAprilMayPatronInvites(rawState, monthIndex) {
 			...patron,
 			activeSchoolId: target.id,
 			sponsoredSinceYear: state.year,
-			annualPayout: payout
+			annualPayout: payout,
+			relegatedGraceSeasonYear: void 0
 		};
 		schools[target.id] = {
-			...target,
+			...schools[target.id],
 			patronId: patron.id,
-			budget: target.budget + payout
+			budget: schools[target.id].budget + payout
 		};
 		if (div.tier <= 2) addedNews.push({
 			id: `news_pat_ai_${state.year}_${monthIndex}_${patron.id}_${target.id}`,
@@ -42868,13 +43235,13 @@ function processAprilMayPatronInvites(rawState, monthIndex) {
 		});
 	}
 	return {
-		nextState: {
+		nextState: enforcePatronInvariants({
 			...state,
 			patrons,
 			patronInvites: invites.slice(0, 20),
 			schools,
 			news: addedNews.length > 0 ? [...addedNews, ...state.news].slice(0, 60) : state.news
-		},
+		}),
 		notes
 	};
 }
@@ -42884,7 +43251,7 @@ function processAprilMayPatronInvites(rawState, monthIndex) {
 */
 function processMonthlyPatronBarracaoSupport(rawState, monthIndex) {
 	if (monthIndex < 6 || monthIndex > 11 || !rawState.patrons) return rawState;
-	const playerManagedId = !rawState.directorMode && rawState.playerRole !== "carnavalesco" ? rawState.playerSchoolId : null;
+	const playerManagedId = !rawState.directorMode && rawState.playerRole !== "carnavalesco" && !rawState.presidency?.councilOppositionMode ? rawState.playerSchoolId : null;
 	const schools = { ...rawState.schools };
 	const addedNews = [];
 	let changed = false;
@@ -42943,6 +43310,11 @@ function respondToPatronInvite(rawState, inviteId, accept) {
 		ok: false,
 		message: "Convite não encontrado ou já respondido."
 	};
+	if (state.presidency?.councilOppositionMode && state.playerSchoolId === target.schoolId) return {
+		nextState: state,
+		ok: false,
+		message: "Como Conselheiro, você não pode negociar apadrinhamentos — essa decisão cabe ao presidente eleito."
+	};
 	const school = state.schools[target.schoolId];
 	const patron = state.patrons?.[target.patronId];
 	if (!school || !patron) return {
@@ -42950,10 +43322,17 @@ function respondToPatronInvite(rawState, inviteId, accept) {
 		ok: false,
 		message: "Escola ou patrono inválido."
 	};
-	const nextInvites = invites.map((i) => i.id === inviteId ? {
-		...i,
-		status: accept ? "accepted" : "declined"
-	} : i);
+	const nextInvites = invites.map((i) => {
+		if (i.id === inviteId) return {
+			...i,
+			status: accept ? "accepted" : "declined"
+		};
+		if (accept && i.status === "pending" && (i.patronId === patron.id || i.schoolId === school.id)) return {
+			...i,
+			status: "declined"
+		};
+		return i;
+	});
 	if (!accept) return {
 		ok: true,
 		message: `Você recusou a proposta de ${patron.nickname}. A ${school.shortName} mantém gestão independente.`,
@@ -42962,6 +43341,23 @@ function respondToPatronInvite(rawState, inviteId, accept) {
 			patronInvites: nextInvites,
 			lastSavedAt: (/* @__PURE__ */ new Date()).toISOString()
 		}
+	};
+	const schoolDiv = state.divisions[school.divisionId];
+	if (!schoolDiv || schoolDiv.tier > 2) return {
+		nextState: {
+			...state,
+			patronInvites: nextInvites
+		},
+		ok: false,
+		message: "Patronos só firmam novos apadrinhamentos com escolas da 1ª ou 2ª divisão."
+	};
+	if (school.patronId && school.patronId !== patron.id) return {
+		nextState: {
+			...state,
+			patronInvites: nextInvites
+		},
+		ok: false,
+		message: `${school.shortName} já possui um patrono ativo.`
 	};
 	if (patron.activeSchoolId && patron.activeSchoolId !== school.id) return {
 		nextState: {
@@ -42976,6 +43372,7 @@ function respondToPatronInvite(rawState, inviteId, accept) {
 		activeSchoolId: school.id,
 		sponsoredSinceYear: state.year,
 		annualPayout: target.annualOffer,
+		relegatedGraceSeasonYear: void 0,
 		fortune: Math.max(8e7, patron.fortune - target.annualOffer)
 	};
 	const nextSchool = {
@@ -42987,7 +43384,7 @@ function respondToPatronInvite(rawState, inviteId, accept) {
 	return {
 		ok: true,
 		message: `Apadrinhamento aceito! ${patron.nickname} depositou ${formatCurrency(target.annualOffer)} na ${school.shortName}.`,
-		nextState: {
+		nextState: enforcePatronInvariants({
 			...state,
 			patrons: {
 				...state.patrons,
@@ -43007,7 +43404,7 @@ function respondToPatronInvite(rawState, inviteId, accept) {
 				detail: `Aporte imediato de ${formatCurrency(target.annualOffer)} (baseado na comunidade ${school.community}/100) e ganho de influência na liga.`
 			}, ...state.news].slice(0, 60),
 			lastSavedAt: (/* @__PURE__ */ new Date()).toISOString()
-		}
+		})
 	};
 }
 /**
@@ -43015,6 +43412,11 @@ function respondToPatronInvite(rawState, inviteId, accept) {
 */
 function breakPatronTies(rawState, schoolId) {
 	const state = ensurePatronsState(rawState);
+	if (state.presidency?.councilOppositionMode && state.playerSchoolId === schoolId) return {
+		nextState: state,
+		ok: false,
+		message: "Como Conselheiro, você não pode encerrar contratos de patrocínio/patrono da escola."
+	};
 	const school = state.schools[schoolId];
 	if (!school || !school.patronId) return {
 		nextState: state,
@@ -43026,12 +43428,13 @@ function breakPatronTies(rawState, schoolId) {
 	if (patron) nextPatrons[patron.id] = {
 		...patron,
 		activeSchoolId: null,
-		annualPayout: void 0
+		annualPayout: void 0,
+		relegatedGraceSeasonYear: void 0
 	};
 	return {
 		ok: true,
 		message: `Vínculo encerrado com ${patron?.nickname ?? "o patrono"}. A escola volta a operar de forma independente.`,
-		nextState: {
+		nextState: enforcePatronInvariants({
 			...state,
 			patrons: nextPatrons,
 			schools: {
@@ -43042,7 +43445,7 @@ function breakPatronTies(rawState, schoolId) {
 				}
 			},
 			lastSavedAt: (/* @__PURE__ */ new Date()).toISOString()
-		}
+		})
 	};
 }
 /**
@@ -43052,45 +43455,87 @@ function rolloverPatronsForNextSeason(prevPatrons, schools, divisions, nextYear,
 	const patrons = { ...prevPatrons ?? {} };
 	const nextSchools = { ...schools };
 	const news = [];
+	const claimedSchools = /* @__PURE__ */ new Set();
 	for (const patron of Object.values(patrons)) {
 		const growth = Math.round((Math.random() * 8e6 + 2e6) / 1e6) * 1e6;
 		let fortune = Math.min(2e8, Math.max(1e8, patron.fortune + growth));
 		if (!patron.activeSchoolId) {
 			patrons[patron.id] = {
 				...patron,
-				fortune
+				fortune,
+				relegatedGraceSeasonYear: void 0
 			};
 			continue;
 		}
 		const school = nextSchools[patron.activeSchoolId];
-		if (!school || school.patronId !== patron.id) {
+		if (!school || school.patronId !== patron.id || claimedSchools.has(school.id)) {
 			patrons[patron.id] = {
 				...patron,
 				fortune,
 				activeSchoolId: null,
-				annualPayout: void 0
+				annualPayout: void 0,
+				relegatedGraceSeasonYear: void 0
 			};
 			continue;
 		}
 		const div = divisions[school.divisionId];
-		if (school.lastSeasonMovement === "relegated" && Math.random() < .35) {
+		if (!div) {
 			patrons[patron.id] = {
 				...patron,
 				fortune,
 				activeSchoolId: null,
-				annualPayout: void 0
+				annualPayout: void 0,
+				relegatedGraceSeasonYear: void 0
+			};
+			nextSchools[school.id] = {
+				...school,
+				patronId: null
+			};
+			continue;
+		}
+		if (div.tier >= 3) {
+			if (!patron.relegatedGraceSeasonYear) {
+				const rescuePayout = computePatronAnnualOffer(patron, school, div.tier, patronMultiplier);
+				fortune = Math.max(1e8, fortune - rescuePayout);
+				patrons[patron.id] = {
+					...patron,
+					fortune,
+					annualPayout: rescuePayout,
+					relegatedGraceSeasonYear: nextYear
+				};
+				nextSchools[school.id] = {
+					...school,
+					budget: school.budget + rescuePayout
+				};
+				claimedSchools.add(school.id);
+				news.push({
+					id: `news_pat_grace_${nextYear}_${patron.id}`,
+					year: nextYear,
+					city: school.city,
+					type: "regulation",
+					headline: `${patron.nickname} dá voto de confiança de 1 temporada à ${school.shortName}`,
+					detail: `Mesmo na ${div.name}, o patrono decidiu permanecer por 1 temporada (aporte de ${formatCurrency(rescuePayout)}) para recolocar a escola na 2ª divisão — se não subir em ${nextYear}, romperá o vínculo.`
+				});
+				continue;
+			}
+			patrons[patron.id] = {
+				...patron,
+				fortune,
+				activeSchoolId: null,
+				annualPayout: void 0,
+				relegatedGraceSeasonYear: void 0
 			};
 			nextSchools[school.id] = {
 				...school,
 				patronId: null
 			};
 			news.push({
-				id: `news_pat_drop_${nextYear}_${patron.id}`,
+				id: `news_pat_grace_end_${nextYear}_${patron.id}`,
 				year: nextYear,
 				city: school.city,
 				type: "regulation",
-				headline: `${patron.nickname} deixa o apadrinhamento da ${school.shortName}`,
-				detail: `Após o rebaixamento, o patrono decidiu encerrar os aportes financeiros na agremiação.`
+				headline: `${patron.nickname} rompe apadrinhamento com a ${school.shortName}`,
+				detail: `Sem o retorno imediato à 2ª divisão após a temporada de carência, o patrono encerrou os aportes e voltou a observar escolas da elite e da 2ª divisão.`
 			});
 			continue;
 		}
@@ -43099,11 +43544,21 @@ function rolloverPatronsForNextSeason(prevPatrons, schools, divisions, nextYear,
 		patrons[patron.id] = {
 			...patron,
 			fortune,
-			annualPayout: payout
+			annualPayout: payout,
+			relegatedGraceSeasonYear: void 0
 		};
 		nextSchools[school.id] = {
 			...school,
 			budget: school.budget + payout
+		};
+		claimedSchools.add(school.id);
+	}
+	for (const sc of Object.values(nextSchools)) {
+		if (!sc.patronId) continue;
+		const p = patrons[sc.patronId];
+		if (!p || p.activeSchoolId !== sc.id) nextSchools[sc.id] = {
+			...sc,
+			patronId: null
 		};
 	}
 	return {
@@ -45482,6 +45937,158 @@ function countActiveAltaCupulaRules(mod, year) {
 	if (!mod?.enabled) return 0;
 	return countConfiguredAltaCupulaRules(mod, year);
 }
+/**
+* Remove automaticamente IDs de escolas que mudaram de divisão (acesso/rebaixamento)
+* das regras de cada divisão no Mod Alta Cúpula, evitando regras fantasmas ou contadores inflados.
+*/
+function sanitizeAltaCupulaMod(state) {
+	const mod = state.altaCupulaMod;
+	if (!mod || !mod.divisions) return state;
+	let changed = false;
+	const nextDivisions = { ...mod.divisions };
+	for (const divId of Object.keys(mod.divisions)) {
+		const cfg = mod.divisions[divId];
+		const div = state.divisions[divId];
+		if (!cfg || !div) continue;
+		const validIds = new Set(Object.values(state.schools).filter((s) => s.divisionId === divId).map((s) => s.id));
+		const maxSafe = getMaxSafeShieldCount(div, validIds.size);
+		const cleanShieldIds = Array.from(new Set(cfg.relegationShield.schoolIds)).filter((id) => validIds.has(id));
+		const cleanTopSixIds = Array.from(new Set(cfg.topSixRotation.schoolIds)).filter((id) => validIds.has(id)).slice(0, 6);
+		const clampedChampDay = Math.max(1, Math.min(Math.max(1, div.regulation.paradeNights), Math.round(cfg.championDayRule.championDay || 1)));
+		const clampedMaxShield = Math.max(1, Math.min(Math.max(1, validIds.size), Math.round(cfg.relegationShield.maxSchools || 4)));
+		if (cleanShieldIds.length !== cfg.relegationShield.schoolIds.length || cleanTopSixIds.length !== cfg.topSixRotation.schoolIds.length || clampedChampDay !== cfg.championDayRule.championDay || clampedMaxShield !== cfg.relegationShield.maxSchools || cfg.relegationShield.enabled && cleanShieldIds.length > maxSafe) {
+			changed = true;
+			nextDivisions[divId] = {
+				...cfg,
+				relegationShield: {
+					...cfg.relegationShield,
+					maxSchools: clampedMaxShield,
+					schoolIds: cleanShieldIds.slice(0, Math.max(1, maxSafe))
+				},
+				topSixRotation: {
+					...cfg.topSixRotation,
+					schoolIds: cleanTopSixIds
+				},
+				championDayRule: {
+					...cfg.championDayRule,
+					championDay: clampedChampDay
+				}
+			};
+		}
+	}
+	if (!changed) return state;
+	return {
+		...state,
+		altaCupulaMod: {
+			...mod,
+			divisions: nextDivisions
+		}
+	};
+}
+/**
+* Avalia em tempo real a compressão de risco de rebaixamento provocada pelas escolas protegidas
+* do Mod Alta Cúpula sobre as escolas desprotegidas controladas pela IA.
+*
+* Quanto mais escolas são protegidas no grupo fechado, menos vagas "vulneráveis" restam para
+* absorver a zona de descenso — fazendo o risco real de queda das desprotegidas disparar.
+* As escolas IA detectam essa matemática e articulam um Bloco de Sobrevivência na plenária
+* para expandir o número de escolas no grupo (diluindo o risco e travando o rebaixamento).
+*/
+function evaluateAltaCupulaSurvivalPressure(state, divisionId, maxAllowedTarget) {
+	const div = state.divisions[divisionId];
+	const divSchools = Object.values(state.schools).filter((s) => s.divisionId === divisionId);
+	const groupCount = divSchools.length;
+	const targetSchoolCount = div?.regulation.targetSchoolCount ?? groupCount;
+	const defaultMax = div?.tier === 1 ? Math.max(16, targetSchoolCount) : div?.tier === 2 ? Math.max(18, targetSchoolCount) : Math.max(18, targetSchoolCount);
+	const resolvedMax = Math.max(targetSchoolCount, maxAllowedTarget ?? defaultMax);
+	const empty = {
+		divisionId,
+		active: false,
+		mobilized: false,
+		groupCount,
+		targetSchoolCount,
+		maxAllowedTarget: resolvedMax,
+		canExpand: targetSchoolCount < resolvedMax,
+		effectiveRelegationCount: 0,
+		shieldProtectedCount: 0,
+		effectiveProtectedCount: 0,
+		protectedIds: [],
+		unprotectedIds: divSchools.map((s) => s.id),
+		unprotectedCount: groupCount,
+		baseRelegationOddsPct: 0,
+		compressedRelegationOddsPct: 0,
+		compressionFactor: 1,
+		pressureScore: 0,
+		recommendedTarget: targetSchoolCount,
+		desiredExpansionDelta: 0,
+		prefersRelegationCut: false,
+		severity: "none",
+		summary: "Sem compressão de rebaixamento por blindagens do Mod Alta Cúpula."
+	};
+	if (!div || !state.altaCupulaMod?.enabled || groupCount < 4) return empty;
+	const cfg = state.altaCupulaMod.divisions?.[divisionId];
+	if (!cfg) return empty;
+	const shieldIds = getAltaCupulaProtectedSchoolIds(state, divisionId);
+	const effectiveProtectedSet = new Set(shieldIds);
+	if (isAltaCupulaRuleActive(cfg.topSixRotation, state.year)) {
+		const validIds = new Set(divSchools.map((s) => s.id));
+		for (const id of cfg.topSixRotation.schoolIds) if (validIds.has(id)) effectiveProtectedSet.add(id);
+	}
+	const shieldProtectedCount = shieldIds.size;
+	const effectiveProtectedCount = effectiveProtectedSet.size;
+	if (shieldProtectedCount === 0 && effectiveProtectedCount === 0) return empty;
+	const reg = div.regulation;
+	const effectiveRelRaw = getEffectiveDivisionRelegationCount(div, groupCount);
+	const effectiveRelegationCount = effectiveRelRaw > 0 ? effectiveRelRaw : Math.max(0, reg.baseRelegationCount ?? reg.previousRelegationCount ?? 0);
+	if (effectiveRelegationCount <= 0) return {
+		...empty,
+		active: true,
+		shieldProtectedCount,
+		effectiveProtectedCount,
+		protectedIds: Array.from(effectiveProtectedSet),
+		unprotectedIds: divSchools.filter((s) => !effectiveProtectedSet.has(s.id)).map((s) => s.id),
+		unprotectedCount: Math.max(0, groupCount - effectiveProtectedCount)
+	};
+	const protectedIds = Array.from(effectiveProtectedSet);
+	const unprotectedIds = divSchools.filter((s) => !effectiveProtectedSet.has(s.id)).map((s) => s.id);
+	const unprotectedCount = unprotectedIds.length;
+	const baseRelegationOddsPct = Number((effectiveRelegationCount / Math.max(1, groupCount) * 100).toFixed(1));
+	const compressedRelegationOddsPct = Number((effectiveRelegationCount / Math.max(1, unprotectedCount) * 100).toFixed(1));
+	const compressionFactor = Number((compressedRelegationOddsPct / Math.max(.1, baseRelegationOddsPct)).toFixed(2));
+	const protectedShare = effectiveProtectedCount / Math.max(1, groupCount);
+	const shieldShare = shieldProtectedCount / Math.max(1, groupCount);
+	const squeezeMargin = Math.max(0, (compressionFactor - 1) * 62);
+	const shareStress = protectedShare * 52 + shieldShare * 28;
+	const dangerZoneBonus = unprotectedCount <= effectiveRelegationCount + 2 ? 26 : unprotectedCount <= effectiveRelegationCount + 4 ? 14 : 0;
+	const pressureScore = Math.max(0, Math.min(100, Math.round(squeezeMargin + shareStress * .55 + dangerZoneBonus)));
+	const canExpand = targetSchoolCount < resolvedMax;
+	const mobilized = shieldProtectedCount >= 2 && (compressionFactor >= 1.2 || pressureScore >= 36) || effectiveProtectedCount >= 4 && compressionFactor >= 1.35;
+	const recommendedTarget = canExpand ? Math.min(resolvedMax, Math.max(targetSchoolCount, groupCount) + (!mobilized || !canExpand ? 0 : pressureScore >= 72 || shieldProtectedCount >= 6 ? 2 : 1)) : targetSchoolCount;
+	return {
+		divisionId,
+		active: true,
+		mobilized,
+		groupCount,
+		targetSchoolCount,
+		maxAllowedTarget: resolvedMax,
+		canExpand,
+		effectiveRelegationCount,
+		shieldProtectedCount,
+		effectiveProtectedCount,
+		protectedIds,
+		unprotectedIds,
+		unprotectedCount,
+		baseRelegationOddsPct,
+		compressedRelegationOddsPct,
+		compressionFactor,
+		pressureScore,
+		recommendedTarget,
+		desiredExpansionDelta: Math.max(0, recommendedTarget - targetSchoolCount),
+		prefersRelegationCut: mobilized && !canExpand && effectiveRelegationCount > 1,
+		severity: !mobilized ? "none" : pressureScore >= 74 ? "critical" : pressureScore >= 52 ? "high" : "alert",
+		summary: mobilized ? canExpand ? `Bloco de Sobrevivência ativo (${unprotectedCount} desprotegidas): com ${shieldProtectedCount} escola(s) blindada(s), o risco real de rebaixamento das demais saltou de ${baseRelegationOddsPct}% para ${compressedRelegationOddsPct}% (${compressionFactor}x). As escolas IA articulam expandir o ${div.shortName} para ${recommendedTarget} agremiações na plenária.` : `Bloco de Sobrevivência em alerta máximo: com ${shieldProtectedCount} blindada(s) no teto do grupo (${targetSchoolCount}), as desprotegidas pressionam a plenária para aliviar o regulamento de descenso.` : `Blindagem moderada (${shieldProtectedCount} protegida(s)): risco das demais escolas em ${compressedRelegationOddsPct}% (${compressionFactor}x).`
+	};
+}
 function stableHash(seed) {
 	let h = 0x811c9dc5;
 	for (let i = 0; i < seed.length; i++) {
@@ -45988,7 +46595,9 @@ function applyAltaCupulaModToDivisionResults(results, division, state, holdingMe
 			const safeRankLimit = Math.max(1, working.length - effectiveRelCount);
 			const endangeredShields = ranked.filter((r) => shieldIds.has(r.schoolId) && (r.status === "relegated" || r.rank > safeRankLimit));
 			if (endangeredShields.length > 0) {
-				const safeUnprotected = ranked.filter((r) => !protectedFromRelegation.has(r.schoolId) && r.rank <= safeRankLimit).sort((a, b) => a.finalTotalTenths - b.finalTotalTenths);
+				const primaryCandidates = ranked.filter((r) => !protectedFromRelegation.has(r.schoolId) && r.rank <= safeRankLimit).sort((a, b) => a.finalTotalTenths - b.finalTotalTenths);
+				const fallbackCandidates = ranked.filter((r) => !shieldIds.has(r.schoolId) && r.schoolId !== forcedDayChampion?.schoolId && r.rank <= safeRankLimit && !primaryCandidates.some((p) => p.schoolId === r.schoolId)).sort((a, b) => a.finalTotalTenths - b.finalTotalTenths);
+				const safeUnprotected = [...primaryCandidates, ...fallbackCandidates];
 				for (const endg of endangeredShields) {
 					const shRef = bySchoolId.get(endg.schoolId);
 					const swapTarget = safeUnprotected.shift();
@@ -46016,8 +46625,9 @@ function applyAltaCupulaModToDivisionResults(results, division, state, holdingMe
 * Reaplica imediatamente o mod Alta Cúpula sobre divisões que já estão na fase de apuração
 * mas ainda não tiveram a leitura de envelopes concluída (quando o jogador edita o mod ao vivo).
 */
-function reapplyAltaCupulaToOpenApuracao(state, getHoldingMemberIds) {
-	if (state.phase !== "apuracao" || !state.altaCupulaMod?.enabled) return {
+function reapplyAltaCupulaToOpenApuracao(rawState, getHoldingMemberIds) {
+	const state = sanitizeAltaCupulaMod(rawState);
+	if (state.phase !== "apuracao") return {
 		nextState: state,
 		recalibratedDivisions: 0
 	};
@@ -46029,7 +46639,9 @@ function reapplyAltaCupulaToOpenApuracao(state, getHoldingMemberIds) {
 		const div = state.divisions[divId];
 		if (!existing || existing.length === 0 || !div) continue;
 		if (state.apuracaoCompleted?.[divId]) continue;
-		nextResults[divId] = applyAltaCupulaModToDivisionResults(existing, div, state, getHoldingMemberIds(state, divId));
+		const holdingIds = getHoldingMemberIds(state, divId);
+		if (state.altaCupulaMod?.enabled) nextResults[divId] = applyAltaCupulaModToDivisionResults(existing, div, state, holdingIds);
+		else nextResults[divId] = rankDivisionResults(existing, div.regulation, div.city, div.tier === 1, holdingIds);
 		recalibratedDivisions++;
 	}
 	if (recalibratedDivisions === 0) return {
@@ -48950,6 +49562,198 @@ function runMathematicalHomeostasis(state, context) {
 		talentsGenerated: step1.talentsGenerated
 	};
 }
+// src/engine/presidentHistory.ts
+function normalizeName(name) {
+	return (name ?? "").trim().toLowerCase();
+}
+/**
+* Garante que a escola possua um histórico presidencial contínuo e íntegro (`school.presidentHistory`),
+* inclusive migrando saves antigos usando o `changeLog` para reconstruir ex-presidentes e
+* preservando o ano real de início do mandato contínuo em caso de reeleições.
+*/
+function ensureSchoolPresidentHistory(school, currentYear, changeLog, isPlayerExecutive = false) {
+	const currentName = (school.presidentName ?? "").trim() || `Presidente da ${school.shortName}`;
+	const termStart = school.presidentTermStartYear ?? currentYear;
+	let history = Array.isArray(school.presidentHistory) ? school.presidentHistory.map((e) => ({ ...e })) : [];
+	if (history.length === 0) {
+		const presChanges = (changeLog ?? []).filter((ev) => ev.schoolId === school.id && ev.type === "president").sort((a, b) => a.year - b.year);
+		let earliestTrackedStart = termStart;
+		for (const ev of presChanges) {
+			if (ev.reason === "reelection") {
+				if (normalizeName(ev.newName) === normalizeName(currentName)) earliestTrackedStart = Math.min(earliestTrackedStart, Math.max(school.foundedYear, ev.year - 3));
+				continue;
+			}
+			if (ev.previousName) {
+				const prevEnd = Math.max(school.foundedYear, ev.year - 1);
+				const last = history[history.length - 1];
+				if (last && normalizeName(last.name) === normalizeName(ev.previousName)) {
+					last.endYear = prevEnd;
+					last.endReason = ev.reason === "impeachment" ? "impeachment" : "election_lost";
+				} else {
+					const inferredStart = last && last.endYear !== null ? Math.min(prevEnd, last.endYear + 1) : Math.max(school.foundedYear, prevEnd - 2);
+					history.push({
+						name: ev.previousName,
+						firstStartYear: inferredStart,
+						lastTermStartYear: inferredStart,
+						endYear: prevEnd,
+						termsCount: Math.max(1, Math.ceil((prevEnd - inferredStart + 1) / 3)),
+						endReason: ev.reason === "impeachment" ? "impeachment" : "election_lost"
+					});
+				}
+			}
+			if (ev.newName) {
+				if (normalizeName(ev.newName) === normalizeName(currentName)) earliestTrackedStart = Math.min(earliestTrackedStart, ev.year);
+				else history.push({
+					name: ev.newName,
+					firstStartYear: ev.year,
+					lastTermStartYear: ev.year,
+					endYear: null,
+					termsCount: 1
+				});
+			}
+		}
+		for (const entry of history) if (entry.endYear === null && normalizeName(entry.name) !== normalizeName(currentName)) {
+			entry.endYear = Math.max(entry.firstStartYear, earliestTrackedStart - 1);
+			entry.endReason = entry.endReason ?? "term_ended";
+		}
+		const existingCurrent = history.find((e) => e.endYear === null && normalizeName(e.name) === normalizeName(currentName));
+		if (existingCurrent) {
+			existingCurrent.firstStartYear = Math.min(existingCurrent.firstStartYear, earliestTrackedStart);
+			existingCurrent.lastTermStartYear = Math.max(existingCurrent.lastTermStartYear, termStart);
+			existingCurrent.termsCount = Math.max(existingCurrent.termsCount, 1 + Math.floor(Math.max(0, existingCurrent.lastTermStartYear - existingCurrent.firstStartYear) / 3));
+			if (isPlayerExecutive) existingCurrent.isPlayer = true;
+		} else {
+			const startY = Math.min(earliestTrackedStart, termStart);
+			history.push({
+				name: currentName,
+				firstStartYear: startY,
+				lastTermStartYear: termStart,
+				endYear: null,
+				termsCount: Math.max(1, 1 + Math.floor(Math.max(0, termStart - startY) / 3)),
+				isPlayer: isPlayerExecutive || void 0,
+				titlesWon: 0
+			});
+		}
+		return history;
+	}
+	const activeIdx = history.findIndex((e) => e.endYear === null);
+	if (activeIdx === -1) history.push({
+		name: currentName,
+		firstStartYear: termStart,
+		lastTermStartYear: termStart,
+		endYear: null,
+		termsCount: 1,
+		isPlayer: isPlayerExecutive || void 0,
+		titlesWon: 0
+	});
+	else {
+		const active = history[activeIdx];
+		if (normalizeName(active.name) === normalizeName(currentName)) {
+			active.name = currentName;
+			active.firstStartYear = Math.min(active.firstStartYear, termStart);
+			active.lastTermStartYear = Math.max(active.lastTermStartYear, termStart);
+			active.termsCount = Math.max(active.termsCount, 1 + Math.floor(Math.max(0, active.lastTermStartYear - active.firstStartYear) / 3));
+			if (isPlayerExecutive) active.isPlayer = true;
+		} else {
+			active.endYear = Math.max(active.firstStartYear, Math.min(termStart, currentYear) - 1);
+			active.endReason = active.endReason ?? "replaced";
+			history.push({
+				name: currentName,
+				firstStartYear: termStart,
+				lastTermStartYear: termStart,
+				endYear: null,
+				termsCount: 1,
+				isPlayer: isPlayerExecutive || void 0,
+				titlesWon: 0
+			});
+		}
+	}
+	return history;
+}
+/**
+* Registra reeleição do presidente atual, preservando `firstStartYear` original
+* e incrementando o contador de mandatos consecutivos.
+*/
+function recordSchoolPresidentReelection(school, newTermStartYear, isPlayer = false) {
+	const history = ensureSchoolPresidentHistory(school, newTermStartYear, void 0, isPlayer);
+	const active = history.find((e) => e.endYear === null);
+	if (active) {
+		active.lastTermStartYear = Math.max(active.lastTermStartYear, newTermStartYear);
+		active.termsCount = Math.max(active.termsCount + 1, 1 + Math.floor(Math.max(0, active.lastTermStartYear - active.firstStartYear) / 3));
+		if (isPlayer) active.isPlayer = true;
+	}
+	return history;
+}
+/**
+* Registra troca de presidência (eleição vencida por oposição, impeachment ou retorno de ex-presidente).
+* Fecha o período contínuo do antecessor e inicia novo registro contínuo para o sucessor.
+*/
+function recordSchoolPresidentChange(school, nextPresidentName, changeYear, endReason, nextIsPlayer = false) {
+	const history = ensureSchoolPresidentHistory(school, changeYear);
+	const trimmedNext = nextPresidentName.trim() || `Presidente da ${school.shortName}`;
+	for (const entry of history) if (entry.endYear === null) {
+		if (normalizeName(entry.name) === normalizeName(trimmedNext) && entry.lastTermStartYear >= changeYear) {
+			if (nextIsPlayer) entry.isPlayer = true;
+			return history;
+		}
+		entry.endYear = Math.max(entry.firstStartYear, changeYear - 1);
+		entry.endReason = endReason;
+	}
+	history.push({
+		name: trimmedNext,
+		firstStartYear: changeYear,
+		lastTermStartYear: changeYear,
+		endYear: null,
+		termsCount: 1,
+		isPlayer: nextIsPlayer || void 0,
+		titlesWon: 0
+	});
+	return history;
+}
+/**
+* Contabiliza um título conquistado na gestão do presidente vigente.
+*/
+function recordSchoolPresidentTitle(school, year) {
+	const history = ensureSchoolPresidentHistory(school, year);
+	const active = history.find((e) => e.endYear === null);
+	if (active) active.titlesWon = (active.titlesWon ?? 0) + 1;
+	return history;
+}
+/**
+* Retorna o período contínuo completo do presidente vigente (e não apenas o triênio atual).
+*/
+function getCurrentPresidentFullSpan(school, currentYear) {
+	const active = school.presidentHistory?.find((e) => e.endYear === null);
+	const termStart = school.presidentTermStartYear ?? currentYear;
+	const termEnd = school.presidentTermEndYear ?? termStart + 2;
+	const firstStartYear = active ? Math.min(active.firstStartYear, termStart) : termStart;
+	const termsCount = active ? Math.max(active.termsCount, 1 + Math.floor(Math.max(0, termStart - firstStartYear) / 3)) : 1;
+	return {
+		firstStartYear,
+		lastTermStartYear: termStart,
+		termEndYear: termEnd,
+		termsCount,
+		isReelected: termsCount > 1 || firstStartYear < termStart
+	};
+}
+/**
+* Normaliza o histórico presidencial de todas as escolas (útil no boot e ao carregar saves antigos).
+*/
+function ensureAllSchoolsPresidentHistory(schools, currentYear, changeLog, playerSchoolId, isPlayerPresident = false) {
+	const next = {};
+	for (const [id, sc] of Object.entries(schools)) {
+		const hist = ensureSchoolPresidentHistory(sc, currentYear, changeLog, isPlayerPresident && id === playerSchoolId);
+		next[id] = {
+			...sc,
+			presidentHistory: hist
+		};
+	}
+	return next;
+}
+/**
+* @license
+* SPDX-License-Identifier: Apache-2.0
+*/
 /**
 * @license
 * SPDX-License-Identifier: Apache-2.0
@@ -49413,8 +50217,10 @@ function evaluateCareerAfterSeason(state) {
 		if (prev.councilOppositionMode) {
 			const board = school.internalBoard ? structuredClone(school.internalBoard) : buildInitialSchoolBoard(school, div, state.year);
 			const seat = board.deliberativeCouncil.formerPresidentSeat;
-			const expiresYear = seat?.expiresAtElectionYear ?? prev.councilSeatExpiresYear ?? school.presidentTermEndYear ?? state.year;
-			const reachedNextElection = state.year >= expiresYear;
+			const presTermEnd = school.presidentTermEndYear ?? prev.councilSeatExpiresYear ?? state.year;
+			const expiresYear = seat?.expiresAtElectionYear ?? prev.councilSeatExpiresYear ?? presTermEnd;
+			const impeachmentTriggeredEarly = Boolean(seat?.isPlayer && seat.impeachmentMotionYear === state.year && board.deliberativeCouncil.governmentSupportPct <= 38);
+			const reachedNextElection = state.year >= expiresYear || state.year >= presTermEnd || impeachmentTriggeredEarly;
 			const newsItems = [...state.news];
 			if (seat && seat.isPlayer) {
 				seat.councilReelectionOddsPct = computeFormerPresidentCouncilOdds(seat, school, total);
@@ -49424,8 +50230,8 @@ function evaluateCareerAfterSeason(state) {
 					year: state.year,
 					city: school.city,
 					type: "regulation",
-					headline: `Eleição do Conselho na ${school.shortName} (${state.year}): destino do ex-presidente em jogo`,
-					detail: `O assento ${seat.status === "elected_councilor" ? "efetivo" : "automático temporário"} de ${seat.personName} chegou ao fim do prazo (${expiresYear}). Decida se vai concorrer nas urnas do Conselho para permanecer.`
+					headline: impeachmentTriggeredEarly ? `Eleição Extraordinária na ${school.shortName} (${state.year}): você pode disputar a Presidência!` : `Eleição na ${school.shortName} (${state.year}): Presidência e Conselho em disputa`,
+					detail: impeachmentTriggeredEarly ? `A pressão do Conselho derrubou a base de ${school.presidentName}. Como conselheiro, ${seat.personName} pode lançar chapa para voltar à Presidência ou renovar vaga no Conselho!` : `Chegou o ano eleitoral (${state.year}) na ${school.shortName}. Como conselheiro deliberativo, ${seat.personName} pode disputar a volta à Presidência contra ${school.presidentName}, concorrer à reeleição no Conselho ou encerrar o ciclo.`
 				});
 			}
 			return {
@@ -49444,6 +50250,7 @@ function evaluateCareerAfterSeason(state) {
 					impeachmentReason: void 0,
 					electionPending: false,
 					councilElectionPending: Boolean(seat?.isPlayer && reachedNextElection),
+					councilPresidentialElectionPending: Boolean(seat?.isPlayer && reachedNextElection),
 					councilSeatExpiresYear: expiresYear,
 					canChangeSchool: true
 				},
@@ -50403,6 +51210,7 @@ function resolveSchoolElection(state, runForReelection) {
 	const nextTermStart = state.year + 1;
 	const nextTermEnd = state.year + 3;
 	if (won) {
+		workingSchool.presidentHistory = recordSchoolPresidentReelection(workingSchool, nextTermStart, true);
 		workingSchool.presidentTermStartYear = nextTermStart;
 		workingSchool.presidentTermEndYear = nextTermEnd;
 		const event = {
@@ -50423,6 +51231,7 @@ function resolveSchoolElection(state, runForReelection) {
 			impeachmentReason: void 0,
 			councilOppositionMode: false,
 			councilElectionPending: false,
+			councilPresidentialElectionPending: false,
 			canChangeSchool: false,
 			lastEvent: event
 		};
@@ -50451,6 +51260,7 @@ function resolveSchoolElection(state, runForReelection) {
 		};
 	}
 	const newAiPresidentName = pickOpponentPresidentName(school.id, nextTermStart, formerName);
+	workingSchool.presidentHistory = recordSchoolPresidentChange(workingSchool, newAiPresidentName, nextTermStart, "election_lost", false);
 	workingSchool.presidentName = newAiPresidentName;
 	workingSchool.presidentTermStartYear = nextTermStart;
 	workingSchool.presidentTermEndYear = nextTermEnd;
@@ -50473,7 +51283,7 @@ function resolveSchoolElection(state, runForReelection) {
 		type: "election_lost",
 		votesFor,
 		votesAgainst,
-		summary: `Chapa de ${newAiPresidentName} vence na ${school.shortName} (${votesAgainst}×${votesFor}). Você ganhou assento automático temporário no Conselho Deliberativo (voz e voto) até a eleição de ${nextTermEnd} para atuar como fiscal e oposição institucional — ou pode assumir outra escola quando quiser.`
+		summary: `Chapa de ${newAiPresidentName} vence na ${school.shortName} (${votesAgainst}×${votesFor}). Você ganhou assento automático temporário no Conselho Deliberativo (voz e voto) até a eleição de ${nextTermEnd} para atuar como fiscal, enviar sugestões e poder concorrer de volta à Presidência — ou assumir outra escola quando quiser.`
 	};
 	const nextPresidency = {
 		...prev,
@@ -50487,6 +51297,7 @@ function resolveSchoolElection(state, runForReelection) {
 		councilSeatStatus: "temporary_automatic",
 		councilSeatExpiresYear: nextTermEnd,
 		councilElectionPending: false,
+		councilPresidentialElectionPending: false,
 		formerPresidentName: formerName,
 		lastEvent: event
 	};
@@ -50538,12 +51349,36 @@ function resolveSchoolElection(state, runForReelection) {
 	};
 }
 /**
-* Resolve a condição de permanência na próxima eleição quando o jogador ocupa o assento
-* de ex-presidente no Conselho Deliberativo:
-* - Se não se candidatar ou não for eleito ao Conselho, perde o assento automaticamente.
-* - Se vencer nas urnas do Conselho, converte-se em Conselheiro Efetivo por um novo ciclo.
+* Calcula a probabilidade estimada (12..88%) de o jogador, atuando como conselheiro deliberativo,
+* vencer a votação presidencial contra o Presidente IA incumbente e retornar ao comando da escola.
 */
-function resolvePlayerCouncilElection(state, runForCouncil) {
+function computePlayerPresidentialComebackOdds(state, school) {
+	const co = school.internalBoard?.deliberativeCouncil;
+	const seat = co?.formerPresidentSeat;
+	const divCount = Math.max(4, Object.values(state.schools).filter((s) => s.divisionId === school.divisionId).length);
+	const supportPct = co?.governmentSupportPct ?? 60;
+	const influence = seat?.oppositionInfluence ?? 54;
+	const audits = seat?.auditsTriggered ?? 0;
+	const acceptedSug = (seat?.suggestionsSent ?? []).filter((s) => s.accepted).length;
+	let odds = 42 + (influence - 52) * .45 + (58 - supportPct) * .55 + Math.min(8, audits * 3) + Math.min(6, acceptedSug * 2);
+	if (school.lastSeasonMovement === "relegated") odds += 18;
+	else if (school.lastRank === 1) odds -= 18;
+	else if (school.lastSeasonMovement === "promoted") odds -= 12;
+	else if (school.lastRank <= Math.max(2, Math.ceil(divCount * .3))) odds -= 7;
+	else if (school.lastRank >= Math.max(3, Math.ceil(divCount * .72))) odds += 9;
+	if (school.financialCrisis && !school.financialCrisis.settled) odds += 12;
+	else if (school.budget < 0) odds += 6;
+	if (seat?.impeachmentMotionYear === state.year) odds += 10;
+	return Math.max(12, Math.min(88, Math.round(odds)));
+}
+/**
+* Resolve a eleição da escola quando o jogador ocupa assento de Conselheiro Deliberativo:
+* - `'run_president'`: Lança chapa presidencial contra o Presidente IA para voltar ao comando executivo!
+* - `'run_council'` (ou `true`): Concorre à vaga efetiva no Conselho Deliberativo por um novo ciclo.
+* - `'leave'` (ou `false`): Não se candidata, encerra o ciclo no Conselho e fica livre para outra escola.
+*/
+function resolvePlayerCouncilElection(state, decisionInput) {
+	const decision = typeof decisionInput === "boolean" ? decisionInput ? "run_council" : "leave" : decisionInput;
 	const prev = state.presidency;
 	if (!prev || !state.playerSchoolId || !prev.councilOppositionMode) return {
 		nextState: state,
@@ -50562,10 +51397,179 @@ function resolvePlayerCouncilElection(state, runForCouncil) {
 	const co = board.deliberativeCouncil;
 	const seat = co.formerPresidentSeat;
 	const personName = seat?.personName || prev.formerPresidentName || "Ex-Presidente";
-	if (!runForCouncil) {
+	const sittingAiPresident = workingSchool.presidentName || "Diretoria Atual";
+	const nextTermStart = state.year + 1;
+	const nextTermEnd = state.year + 3;
+	if (decision === "run_president") {
+		const oddsPct = computePlayerPresidentialComebackOdds(state, workingSchool);
+		const totalVoters = 100;
+		const swing = (Math.random() - .5) * 24;
+		const votesFor = Math.max(8, Math.min(93, Math.round(oddsPct + swing)));
+		const votesAgainst = totalVoters - votesFor;
+		if (votesFor > votesAgainst) {
+			const prevAiTermStart = workingSchool.presidentTermStartYear ?? state.year - 2;
+			const prevAiTermEnd = workingSchool.presidentTermEndYear ?? state.year;
+			workingSchool.presidentHistory = recordSchoolPresidentChange(workingSchool, personName, nextTermStart, "election_lost", true);
+			workingSchool.presidentName = personName;
+			workingSchool.presidentTermStartYear = nextTermStart;
+			workingSchool.presidentTermEndYear = nextTermEnd;
+			co.governmentSupportPct = 68;
+			co.stance = deriveCouncilStance(68);
+			board.lastReorgYear = nextTermStart;
+			const installedDefeatedAi = installFormerPresidentCouncilSeat(workingSchool, div, {
+				formerPresidentName: sittingAiPresident,
+				isPlayer: false,
+				previousTermStartYear: prevAiTermStart,
+				previousTermEndYear: prevAiTermEnd,
+				electionLostYear: state.year,
+				expiresAtElectionYear: nextTermEnd,
+				voteSharePct: votesAgainst
+			});
+			const outcomeSummary = `Vitória histórica nas urnas da ${school.shortName}! Sua chapa derrotou ${sittingAiPresident} por ${votesFor}×${votesAgainst} e você retornou à Presidência para o mandato ${nextTermStart}–${nextTermEnd}!`;
+			co.lastResolution = `${personName} venceu a eleição presidencial de ${state.year} (${votesFor}×${votesAgainst}) e reassumiu o comando executivo da escola.`;
+			co.seatHistory = [{
+				personName,
+				isPlayer: true,
+				electionYear: state.year,
+				outcome: "elected_to_council",
+				summary: outcomeSummary
+			}, ...co.seatHistory ?? []].slice(0, 8);
+			board.chronicle = [`${state.year}: ${outcomeSummary}`, ...board.chronicle].slice(0, 10);
+			board.governanceHealth = computeBoardGovernanceHealth(board);
+			const event = {
+				year: state.year,
+				type: "president_returned",
+				votesFor,
+				votesAgainst,
+				summary: outcomeSummary
+			};
+			const historyEntry = {
+				id: `ch_pres_comeback_win_${state.year}_${school.id}_${Date.now()}`,
+				personName,
+				isPlayer: true,
+				year: state.year,
+				role: "president",
+				schoolId: school.id,
+				schoolName: school.shortName,
+				divisionName: div?.shortName ?? school.divisionId,
+				city: school.city,
+				eventType: "reelected",
+				summary: outcomeSummary
+			};
+			const cleanedCooldowns = (state.electionCooldowns ?? []).filter((c) => !(c.isPlayer && c.schoolId === school.id));
+			return {
+				nextState: {
+					...state,
+					schools: {
+						...state.schools,
+						[school.id]: workingSchool
+					},
+					presidency: {
+						...prev,
+						schoolId: school.id,
+						termStartYear: nextTermStart,
+						termEndYear: nextTermEnd,
+						approval: 68,
+						reElections: prev.reElections + 1,
+						electionPending: false,
+						impeachmentPending: false,
+						impeachmentReason: void 0,
+						canChangeSchool: false,
+						councilOppositionMode: false,
+						councilSeatStatus: void 0,
+						councilSeatExpiresYear: void 0,
+						councilElectionPending: false,
+						councilPresidentialElectionPending: false,
+						lastEvent: event
+					},
+					electionCooldowns: cleanedCooldowns,
+					characterHistory: [historyEntry, ...state.characterHistory ?? []].slice(0, 120),
+					news: [
+						{
+							id: `news_pl_pres_comeback_win_${state.year}_${school.id}_${Date.now()}`,
+							year: state.year,
+							city: school.city,
+							type: "regulation",
+							headline: `Retorno triunfal na ${school.shortName}: ${personName} vence eleição presidencial (${votesFor}×${votesAgainst})!`,
+							detail: outcomeSummary
+						},
+						...installedDefeatedAi.news ? [installedDefeatedAi.news] : [],
+						...state.news
+					].slice(0, 60)
+				},
+				event
+			};
+		}
+		workingSchool.presidentHistory = recordSchoolPresidentReelection(workingSchool, nextTermStart, false);
+		workingSchool.presidentTermStartYear = nextTermStart;
+		workingSchool.presidentTermEndYear = nextTermEnd;
 		co.formerPresidentSeat = null;
-		co.lastResolution = `${personName} não se candidatou ao Conselho na eleição de ${state.year} e perdeu automaticamente o assento temporário.`;
-		const outcomeSummary = `Você decidiu não se candidatar ao Conselho Deliberativo da ${school.shortName} em ${state.year} e perdeu o assento automaticamente.`;
+		co.governmentSupportPct = Math.min(86, Math.max(60, co.governmentSupportPct + 10));
+		co.stance = deriveCouncilStance(co.governmentSupportPct);
+		const outcomeSummary = `Você disputou a eleição presidencial da ${school.shortName} contra ${sittingAiPresident}, mas foi superado nas urnas (${votesFor}×${votesAgainst}). ${sittingAiPresident} renovou mandato até ${nextTermEnd} e seu ciclo no Conselho foi encerrado.`;
+		co.lastResolution = `${sittingAiPresident} venceu a disputa presidencial de ${state.year} (${votesAgainst}×${votesFor}) contra ${personName}.`;
+		co.seatHistory = [{
+			personName,
+			isPlayer: true,
+			electionYear: state.year,
+			outcome: "not_reelected",
+			summary: outcomeSummary
+		}, ...co.seatHistory ?? []].slice(0, 8);
+		board.chronicle = [`${state.year}: ${outcomeSummary}`, ...board.chronicle].slice(0, 10);
+		board.governanceHealth = computeBoardGovernanceHealth(board);
+		const event = {
+			year: state.year,
+			type: "president_comeback_lost",
+			votesFor,
+			votesAgainst,
+			summary: `${outcomeSummary} Escolha uma nova agremiação para prosseguir sua carreira.`
+		};
+		const historyEntry = {
+			id: `ch_pres_comeback_loss_${state.year}_${school.id}_${Date.now()}`,
+			personName,
+			isPlayer: true,
+			year: state.year,
+			role: "president",
+			schoolId: school.id,
+			schoolName: school.shortName,
+			divisionName: div?.shortName ?? school.divisionId,
+			city: school.city,
+			eventType: "term_ended",
+			summary: outcomeSummary
+		};
+		return {
+			nextState: {
+				...state,
+				schools: {
+					...state.schools,
+					[school.id]: workingSchool
+				},
+				presidency: {
+					...prev,
+					councilOppositionMode: false,
+					councilSeatStatus: "expired",
+					councilElectionPending: false,
+					councilPresidentialElectionPending: false,
+					canChangeSchool: true,
+					lastEvent: event
+				},
+				characterHistory: [historyEntry, ...state.characterHistory ?? []].slice(0, 120),
+				news: [{
+					id: `news_pl_pres_comeback_loss_${state.year}_${school.id}_${Date.now()}`,
+					year: state.year,
+					city: school.city,
+					type: "regulation",
+					headline: `Urnas na ${school.shortName}: ${sittingAiPresident} vence ${personName} (${votesAgainst}×${votesFor}) e se reelege`,
+					detail: outcomeSummary
+				}, ...state.news].slice(0, 60)
+			},
+			event
+		};
+	}
+	if (decision === "leave") {
+		co.formerPresidentSeat = null;
+		co.lastResolution = `${personName} não se candidatou na eleição de ${state.year} e encerrou seu ciclo no Conselho Deliberativo.`;
+		const outcomeSummary = `Você decidiu não disputar a eleição da ${school.shortName} em ${state.year} e deixou o assento no Conselho Deliberativo.`;
 		co.seatHistory = [{
 			personName,
 			isPlayer: true,
@@ -50607,6 +51611,7 @@ function resolvePlayerCouncilElection(state, runForCouncil) {
 					councilOppositionMode: false,
 					councilSeatStatus: "expired",
 					councilElectionPending: false,
+					councilPresidentialElectionPending: false,
 					canChangeSchool: true,
 					lastEvent: event
 				},
@@ -50649,7 +51654,7 @@ function resolvePlayerCouncilElection(state, runForCouncil) {
 			influence: upgradedSeat?.oppositionInfluence ?? 70,
 			lastNote: `Venceu as urnas do Conselho Deliberativo em ${state.year} (${votesFor}×${votesAgainst}).`
 		}, ...(co.electedFormerPresidents ?? []).filter((e) => !e.isPlayer)].slice(0, 3);
-		const outcomeSummary = `Você foi eleito(a) ao Conselho Deliberativo da ${school.shortName} (${votesFor}×${votesAgainst}) e manteve sua cadeira com voz e voto até ${nextCouncilEnd}!`;
+		const outcomeSummary = `Você foi eleito(a) ao Conselho Deliberativo da ${school.shortName} (${votesFor}×${votesAgainst}) e manteve sua cadeira com voz e voto até ${nextCouncilEnd}! Na próxima eleição poderá concorrer novamente à Presidência.`;
 		co.lastResolution = `${personName} cumpriu a condição estatutária e conquistou mandato efetivo no Conselho (${state.year}–${nextCouncilEnd}).`;
 		co.seatHistory = [{
 			personName,
@@ -50693,6 +51698,7 @@ function resolvePlayerCouncilElection(state, runForCouncil) {
 					councilSeatStatus: "elected_councilor",
 					councilSeatExpiresYear: nextCouncilEnd,
 					councilElectionPending: false,
+					councilPresidentialElectionPending: false,
 					canChangeSchool: true,
 					lastEvent: event
 				},
@@ -50710,8 +51716,8 @@ function resolvePlayerCouncilElection(state, runForCouncil) {
 		};
 	}
 	co.formerPresidentSeat = null;
-	const outcomeSummary = `Você disputou a eleição do Conselho da ${school.shortName} (${votesFor}×${votesAgainst}), não alcançou votos suficientes e perdeu o assento temporário automaticamente.`;
-	co.lastResolution = `${personName} não foi eleito(a) ao Conselho em ${state.year} (${votesFor}×${votesAgainst}) e encerrou seu ciclo na cadeira temporária.`;
+	const outcomeSummary = `Você disputou a eleição do Conselho da ${school.shortName} (${votesFor}×${votesAgainst}), não alcançou votos suficientes e perdeu o assento automaticamente.`;
+	co.lastResolution = `${personName} não foi eleito(a) ao Conselho em ${state.year} (${votesFor}×${votesAgainst}) e encerrou seu ciclo na cadeira.`;
 	co.seatHistory = [{
 		personName,
 		isPlayer: true,
@@ -50753,6 +51759,7 @@ function resolvePlayerCouncilElection(state, runForCouncil) {
 				councilOppositionMode: false,
 				councilSeatStatus: "expired",
 				councilElectionPending: false,
+				councilPresidentialElectionPending: false,
 				canChangeSchool: true,
 				lastEvent: event
 			},
@@ -54070,7 +55077,9 @@ function toggleViradaDeMesa(state, divisionId) {
 		if (threatened.length === 0) return state;
 		const savedNames = threatened.map((s) => s.shortName).join(", ");
 		const prevCount = reg.relegationCount > 0 ? reg.relegationCount : INITIAL_DIVISIONS[divisionId].regulation.relegationCount;
-		const baseRel = reg.baseRelegationCount ?? (reg.relegationCount > 0 ? Math.max(1, reg.relegationCount - (reg.compensatoryRelegationAdded ?? 0)) : INITIAL_DIVISIONS[divisionId].regulation.relegationCount);
+		const targetCap = reg.targetSchoolCount || Object.values(state.schools).filter((s) => s.divisionId === divisionId).length;
+		const rawBaseRel = reg.baseRelegationCount ?? (reg.relegationCount > 0 ? Math.max(1, reg.relegationCount - (reg.compensatoryRelegationAdded ?? 0)) : INITIAL_DIVISIONS[divisionId].regulation.relegationCount);
+		const baseRel = targetCap <= 12 ? 1 : Math.max(1, rawBaseRel);
 		const updatedResults = results.map((r) => r.status === "relegated" ? {
 			...r,
 			status: "safe"
@@ -54087,12 +55096,12 @@ function toggleViradaDeMesa(state, divisionId) {
 			};
 		});
 		const lowerDivId = getLowerDivisionId(div);
-		const incomingNext = lowerDivId ? state.divisions[lowerDivId]?.regulation.promotionCount ?? baseRel : baseRel;
-		const currentDivCount = Object.values(state.schools).filter((s) => s.divisionId === divisionId).length;
-		const projectedNextCount = currentDivCount + incomingNext;
-		const targetCap = reg.targetSchoolCount || currentDivCount;
-		const projectedNextRel = Math.max(baseRel, projectedNextCount + incomingNext - targetCap);
-		const projectedNextCut = Math.max(3, projectedNextCount - projectedNextRel + 1);
+		const lowerRawPromo = lowerDivId ? state.divisions[lowerDivId]?.regulation.promotionCount ?? baseRel : baseRel;
+		const incomingNext = Math.min(lowerRawPromo, baseRel);
+		const projectedNextCount = Object.values(state.schools).filter((s) => s.divisionId === divisionId).length + incomingNext;
+		const preservedPenultimate = Math.max(2, targetCap - baseRel);
+		const projectedNextRel = Math.min(Math.max(1, projectedNextCount - 2), Math.max(baseRel, projectedNextCount - preservedPenultimate));
+		const projectedNextCut = Math.max(preservedPenultimate + 1, projectedNextCount - projectedNextRel + 1);
 		const cutRangeText = projectedNextCut < projectedNextCount ? `do ${projectedNextCut}º ao ${projectedNextCount}º` : `${projectedNextCut}º lugar`;
 		return {
 			...state,
@@ -54502,7 +55511,7 @@ function prepareSchoolsForSeason(schools, divisions, year, playerSchoolId, autoF
 function runMonthlyAiBarracaoTick(state, monthIdx) {
 	if (state.phase !== "preparation" || monthIdx < 2 || monthIdx > 12) return state;
 	const priceIndex = getPriceIndex(state);
-	const playerSchoolId = state.directorMode ? null : state.playerSchoolId;
+	const playerSchoolId = state.directorMode || state.presidency?.councilOppositionMode ? null : state.playerSchoolId;
 	const nextSchools = { ...state.schools };
 	const addedNews = [];
 	const carnBySchool = /* @__PURE__ */ new Map();
@@ -54669,6 +55678,7 @@ function createInitialGameState() {
 	for (const divId of Object.keys(divisions)) divisions[divId].paradeOrder = buildParadeOrderForDivision(divisions[divId], schools);
 	schools = prepareSchoolsForSeason(schools, divisions, year, null, false, void 0, professionals, 1);
 	ensureAllSchoolInternalBoards(schools, divisions, year);
+	schools = ensureAllSchoolsPresidentHistory(schools, year);
 	return runMathematicalHomeostasis(ensureCarnavalescoGenerationState(ensureMspbAcademiesState(ensureCarnavalescoHistoriesState(syncAllSchoolsAlegoriasByCarnavalesco(seedInitialAiQuadraDynamics(ensureEconomyState(ensurePatronsState(ensureSchoolsFinanceState(ensureCouncilsState(ensureDivisionFundsState({
 		version: 2,
 		year,
@@ -54703,7 +55713,8 @@ function startApuracaoPhase(state) {
 	const { nextState: afterFund } = processMonthlyCaixinha(state, 12, true);
 	const afterSync = syncAllDivisionsCompensatoryRelegation(afterFund, { emitNews: false });
 	const priceIndex = getPriceIndex(afterSync);
-	const preppedSchools = prepareSchoolsForSeason(afterSync.schools, afterSync.divisions, afterSync.year, afterSync.directorMode ? null : afterSync.playerSchoolId, true, afterSync.retiredEnredoTitles, afterSync.professionals, priceIndex, afterSync.retiredSubjectKeys);
+	const playerIsExecutive = !afterSync.directorMode && afterSync.playerRole !== "carnavalesco" && !afterSync.presidency?.councilOppositionMode;
+	const preppedSchools = prepareSchoolsForSeason(afterSync.schools, afterSync.divisions, afterSync.year, playerIsExecutive ? afterSync.playerSchoolId : null, true, afterSync.retiredEnredoTitles, afterSync.professionals, priceIndex, afterSync.retiredSubjectKeys);
 	if (afterSync.playerSchoolId && !afterSync.directorMode) {
 		const ps = preppedSchools[afterSync.playerSchoolId];
 		if (ps) {
@@ -54920,6 +55931,7 @@ function finalizeSeasonToOffseason(state) {
 				const baseInf = s.politicalInfluence ?? Math.min(95, Math.max(25, Math.round(s.prestige * .72)));
 				const cleanBonus = r.totalPenaltyTenths === 0 ? 1 : 0;
 				if (r.rank === 1) {
+					s.presidentHistory = recordSchoolPresidentTitle(s, working.year);
 					if (div.tier === 1) {
 						s.historicalTitles += 1;
 						s.prestige = Math.min(99, s.prestige + 2);
@@ -55078,7 +56090,16 @@ function advanceToNextSeason(state) {
 			const lowerId = i < order.length - 1 ? order[i + 1] : null;
 			const promotedInThisDiv = /* @__PURE__ */ new Set();
 			const maxRegularPromoForDiv = results.length <= 12 ? 1 : div.regulation.promotionCount;
-			const effectivePromoCount = Math.min(div.regulation.promotionCount, maxRegularPromoForDiv);
+			let effectivePromoCount = Math.min(div.regulation.promotionCount, maxRegularPromoForDiv);
+			if (upperId) {
+				const upperDiv = divisions[upperId];
+				const upperResultsCount = (state.currentResults[upperId] ?? []).length;
+				const upperTarget = upperDiv.regulation.targetSchoolCount || upperResultsCount;
+				if (upperResultsCount > upperTarget && !upperDiv.regulation.expansionRelegationCancelled && !upperDiv.regulation.viradaDeMesaActive) {
+					const upperBaseRel = upperTarget <= 12 ? 1 : Math.max(1, upperDiv.regulation.baseRelegationCount ?? INITIAL_DIVISIONS[upperId].regulation.relegationCount);
+					effectivePromoCount = Math.min(effectivePromoCount, upperBaseRel);
+				}
+			}
 			if (upperId && effectivePromoCount > 0) {
 				const toPromote = results.slice(0, Math.min(effectivePromoCount, results.length));
 				for (let idx = 0; idx < toPromote.length; idx++) {
@@ -55095,13 +56116,13 @@ function advanceToNextSeason(state) {
 			}
 			if (lowerId && !div.regulation.viradaDeMesaActive && !div.regulation.expansionRelegationCancelled) {
 				const incomingFromLower = divisions[lowerId]?.regulation.promotionCount ?? 0;
-				const verifiedSpec = computeCompensatoryRelegationSpec(div, results.length, incomingFromLower);
-				const rawEffectiveRel = Math.max(div.regulation.relegationCount, verifiedSpec.effectiveRel);
+				const rawEffectiveRel = computeCompensatoryRelegationSpec(div, results.length, incomingFromLower).effectiveRel;
 				const effectiveRelCount = results.length <= 12 && div.regulation.compensatoryReason !== "group_reduction" ? Math.min(1, rawEffectiveRel) : rawEffectiveRel;
 				const count = Math.min(effectiveRelCount, Math.max(0, results.length - 1));
 				if (count > 0) {
 					const holdingProtected = getDivisionHoldingMemberIds(state, divId);
-					const eligibleToDrop = results.filter((r) => !holdingProtected.has(r.schoolId) && !promotedInThisDiv.has(r.schoolId));
+					const altaCupulaProtected = getAltaCupulaProtectedSchoolIds(state, divId);
+					const eligibleToDrop = results.filter((r) => !holdingProtected.has(r.schoolId) && !altaCupulaProtected.has(r.schoolId) && !promotedInThisDiv.has(r.schoolId));
 					const toRelegate = eligibleToDrop.slice(Math.max(0, eligibleToDrop.length - count));
 					const relegatedNames = [];
 					for (const r of toRelegate) {
@@ -55221,7 +56242,7 @@ function advanceToNextSeason(state) {
 			const currentInDiv = Object.values(schools).filter((s) => s.divisionId === divId).sort((a, b) => a.lastRank - b.lastRank);
 			const upperDiv = upperId ? divisions[upperId] : null;
 			const upperCurrentCount = upperId ? Object.values(schools).filter((s) => s.divisionId === upperId).length : 0;
-			const upperViradaSurplus = upperDiv && upperDiv.regulation.viradaDeMesaActive && !divisions[divId].regulation.expansionRelegationCancelled ? Math.max(0, upperCurrentCount - upperDiv.regulation.targetSchoolCount) : 0;
+			const upperViradaSurplus = upperDiv && (upperDiv.regulation.viradaDeMesaActive || upperCurrentCount > upperDiv.regulation.targetSchoolCount) && !divisions[divId].regulation.expansionRelegationCancelled ? Math.max(0, upperCurrentCount - upperDiv.regulation.targetSchoolCount) : 0;
 			const effectiveFloorTarget = Math.max(4, target - upperViradaSurplus);
 			if (currentInDiv.length < effectiveFloorTarget) {
 				const need = effectiveFloorTarget - currentInDiv.length;
@@ -55327,9 +56348,17 @@ function advanceToNextSeason(state) {
 				s.presidentTermStartYear = state.presidency.termStartYear;
 				s.presidentTermEndYear = state.presidency.termEndYear;
 			}
+			s.presidentHistory = ensureSchoolPresidentHistory(s, nextYear, state.changeLog, true);
 			continue;
 		}
-		if ((s.presidentTermStartYear ?? 0) >= nextYear) continue;
+		if (playerInCouncilOpposition && s.id === state.playerSchoolId && (state.presidency?.councilElectionPending || state.presidency?.councilPresidentialElectionPending)) {
+			s.presidentHistory = ensureSchoolPresidentHistory(s, nextYear, state.changeLog, false);
+			continue;
+		}
+		if ((s.presidentTermStartYear ?? 0) >= nextYear) {
+			s.presidentHistory = ensureSchoolPresidentHistory(s, nextYear, state.changeLog, false);
+			continue;
+		}
 		const oldPres = s.presidentName ?? "Diretoria Anterior";
 		const termStart = s.presidentTermStartYear ?? Math.max(2024, state.year - 2);
 		const termEnd = s.presidentTermEndYear ?? state.year + hashSimple(`term-${s.id}`) % 3;
@@ -55359,6 +56388,7 @@ function advanceToNextSeason(state) {
 				lostYear: state.year,
 				reason: "impeached"
 			});
+			s.presidentHistory = recordSchoolPresidentChange(s, nextPres, nextYear, "impeachment", false);
 			s.presidentName = nextPres;
 			s.presidentTermStartYear = nextYear;
 			s.presidentTermEndYear = nextYear + 2;
@@ -55390,6 +56420,7 @@ function advanceToNextSeason(state) {
 			const rawReelectChance = s.lastRank === 1 ? .9 : s.lastSeasonMovement === "promoted" ? .84 : hasSevereCrisis ? .22 : goodResult ? .58 : .26;
 			const reelectChance = Math.max(.08, Math.min(.96, rawReelectChance - boardFx.impeachmentRiskDelta * .55 - boardFx.reelectionOppositionDrag));
 			if (Math.random() < reelectChance) {
+				s.presidentHistory = recordSchoolPresidentReelection(s, nextYear, false);
 				s.presidentTermStartYear = nextYear;
 				s.presidentTermEndYear = nextYear + 2;
 				changeEvents.push({
@@ -55424,6 +56455,7 @@ function advanceToNextSeason(state) {
 				});
 				let nextPres = pickNewCpuPresident(s.id, nextYear, oldPres);
 				for (let tries = 1; tries <= 5 && isAiPersonBlockedFromSchool(updatedElectionCooldowns, s.id, nextPres, nextYear); tries++) nextPres = pickNewCpuPresident(`${s.id}_${tries}`, nextYear + tries, oldPres);
+				s.presidentHistory = recordSchoolPresidentChange(s, nextPres, nextYear, "election_lost", false);
 				s.presidentName = nextPres;
 				s.presidentTermStartYear = nextYear;
 				s.presidentTermEndYear = nextYear + 2;
@@ -55751,6 +56783,7 @@ function advanceToNextSeason(state) {
 		promotedIds,
 		relegatedIds: Array.from(relegatedSet)
 	});
+	nextBaseState = evaluateAiAllianceBreakawayLeagues(nextBaseState).nextState;
 	for (const leagueId of Object.keys(nextBaseState.leagues)) {
 		const council = nextBaseState.councils?.[leagueId];
 		if (council?.president && council.president.termEndYear < nextYear) nextBaseState = holdLeaguePresidentElection(nextBaseState, leagueId, void 0, { aiAuto: true }).nextState;
@@ -55767,7 +56800,7 @@ function advanceToNextSeason(state) {
 		...nextBaseState,
 		professionals: finalNormalizedPros
 	};
-	return ensureCarnavalescoHistoriesState(syncPlayerCarnavalescoOwnership(runMathematicalHomeostasis(syncAllSchoolsAlegoriasByCarnavalesco(runPeriodicGroupSizeReviews(nextBaseState)), "seasonal").nextState));
+	return ensureCarnavalescoHistoriesState(syncPlayerCarnavalescoOwnership(runMathematicalHomeostasis(syncAllSchoolsAlegoriasByCarnavalesco(runPeriodicGroupSizeReviews(sanitizeAltaCupulaMod(nextBaseState))), "seasonal").nextState));
 }
 // src/engine/council.ts
 /**
@@ -57081,7 +58114,9 @@ function holdRegulationPlenary(rawState, divisionId, proposed, options = {}) {
 			case "mestre_sala_porta_bandeira": return byRole("casal_mspb") * .8 + school.prestige * .2;
 		}
 	};
-	const canPlayerVote = !options.aiAuto && !state.directorMode && state.playerRole !== "carnavalesco" && canPlayerActInDivision(state, divisionId);
+	const canPlayerVote = !options.aiAuto && !state.directorMode && state.playerRole !== "carnavalesco" && !state.presidency?.councilOppositionMode && canPlayerActInDivision(state, divisionId);
+	const survivalPressure = evaluateAltaCupulaSurvivalPressure(state, divisionId, eligibility.maxTargetSchools);
+	const survivalProtectedSet = new Set(survivalPressure.protectedIds);
 	const ballots = [];
 	let votesFor = 0;
 	let votesAgainst = 0;
@@ -57125,9 +58160,13 @@ function holdRegulationPlenary(rawState, divisionId, proposed, options = {}) {
 			if (isRivalOfProposer) prob -= .24;
 			const sizeJump = Math.abs(sanitizedProposed.targetSchoolCount - current.targetSchoolCount);
 			const isFreeJump = sizeJump >= 2;
+			const isSurvivalUnprotected = survivalPressure.mobilized && !survivalProtectedSet.has(voter.id);
+			const isSurvivalProtected = survivalPressure.mobilized && survivalProtectedSet.has(voter.id);
 			if (moreSchools) {
 				const jumpFactor = Math.min(2.15, 1 + (sizeJump - 1) * .35);
-				if (isBottomThreatened || isVulnerable) prob += .24 * jumpFactor;
+				if (isSurvivalUnprotected) prob = Math.max(prob + .45, .88 + survivalPressure.pressureScore * 8e-4);
+				else if (isSurvivalProtected) prob += survivalPressure.pressureScore >= 72 ? .05 : -.18;
+				else if (isBottomThreatened || isVulnerable) prob += .24 * jumpFactor;
 				else if ((isTopLeader || isCouncilor) && (caixinhaBounds.status === "apertada" || caixinhaBounds.status === "critica")) prob -= .18 * jumpFactor;
 				else if (caixinhaBounds.status === "superavit") prob += sanitizedProposed.targetSchoolCount >= 17 && isTopLeader ? .04 : .16;
 				else if (caixinhaBounds.status === "critica") prob -= .24 * jumpFactor;
@@ -57136,10 +58175,11 @@ function holdRegulationPlenary(rawState, divisionId, proposed, options = {}) {
 			if (fewerSchools) {
 				const jumpFactor = Math.min(2.35, 1 + (sizeJump - 1) * .4);
 				const directlyCutByShrink = voterRank >= sanitizedProposed.targetSchoolCount;
-				if (directlyCutByShrink || isBottomThreatened || isVulnerable || inCrisis) prob -= .36 * jumpFactor;
+				if (isSurvivalUnprotected) prob = Math.min(prob - .5, .07);
+				else if (directlyCutByShrink || isBottomThreatened || isVulnerable || inCrisis) prob -= .36 * jumpFactor;
 				else if (isTopLeader || isCouncilor) prob += .15 * Math.min(1.6, jumpFactor);
-				if (rivalNearDropZone && !directlyCutByShrink && !isBottomThreatened) prob += .14;
-				if (caixinhaBounds.status === "apertada" || caixinhaBounds.status === "critica") prob += .21;
+				if (rivalNearDropZone && !directlyCutByShrink && !isBottomThreatened && !isSurvivalUnprotected) prob += .14;
+				if (!isSurvivalUnprotected && (caixinhaBounds.status === "apertada" || caixinhaBounds.status === "critica")) prob += .21;
 				else if (caixinhaBounds.status === "superavit") prob -= .16;
 			}
 			if (morePromotion) {
@@ -57161,15 +58201,17 @@ function holdRegulationPlenary(rawState, divisionId, proposed, options = {}) {
 				else if (caixinhaBounds.status === "superavit") prob -= .1;
 			}
 			if (moreRelegation) {
-				if (isBottomThreatened || isVulnerable || inCrisis) prob -= .46;
+				if (isSurvivalUnprotected) prob = Math.min(prob - .5, .06);
+				else if (isBottomThreatened || isVulnerable || inCrisis) prob -= .46;
 				else if (isCouncilor || isTopLeader) prob += .16;
 				else prob -= .12;
-				if (rivalNearDropZone && !isBottomThreatened) prob += .22;
+				if (!isSurvivalUnprotected && rivalNearDropZone && !isBottomThreatened) prob += .22;
 				if (caixinhaBounds.status === "superavit") prob += .08;
 				else if (caixinhaBounds.status === "apertada" || caixinhaBounds.status === "critica") prob -= .12;
 			}
 			if (lessRelegation) {
-				if (isBottomThreatened || isVulnerable || inCrisis) prob += .42;
+				if (isSurvivalUnprotected) prob = Math.max(prob + .42, .9);
+				else if (isBottomThreatened || isVulnerable || inCrisis) prob += .42;
 				else if (isCouncilor && rivalNearDropZone) prob -= .22;
 				else if (isCouncilor) prob -= .04;
 				else prob += .1;
@@ -57210,6 +58252,8 @@ function holdRegulationPlenary(rawState, divisionId, proposed, options = {}) {
 				else if (losesDraw && isVulnerable) reason = "Defendeu a manutenção do sorteio para proteger o horário das escolas menores.";
 				else reason = "Preferiu manter o regulamento vigente para preservar o equilíbrio competitivo e a caixinha.";
 			} else if (vote === "abstain") reason = "Optou pela abstenção aguardando melhor leitura do caixa da liga.";
+			else if (moreSchools && isSurvivalUnprotected) reason = `Bloco de Sobrevivência: com ${survivalPressure.shieldProtectedCount} escola(s) blindada(s), o risco real de queda das desprotegidas subiu para ${survivalPressure.compressedRelegationOddsPct}% (${survivalPressure.compressionFactor}x) — votou em bloco por expandir o ${div.shortName} para ${sanitizedProposed.targetSchoolCount} escolas.`;
+			else if (lessRelegation && isSurvivalUnprotected) reason = `Bloco de Sobrevivência: votou em bloco por reduzir a zona de descenso diante das ${survivalPressure.shieldProtectedCount} escolas blindadas.`;
 			else if (moreSchools) reason = `Apoiou ampliar ${sizeModePhrase} o ${div.shortName} para ${sanitizedProposed.targetSchoolCount} escolas sem interferir nos demais grupos.`;
 			else if (fewerSchools) reason = `Apoiou enxugar ${sizeModePhrase} o ${div.shortName} para ${sanitizedProposed.targetSchoolCount} escolas para concentrar receitas na caixinha.`;
 			else if (morePromotion && isPromoContender) reason = `Apoiou abrir ${sanitizedProposed.promotionCount} vagas de acesso mirando a subida (caixinha ${caixinhaBounds.statusLabel.toLowerCase()}).`;
@@ -57237,13 +58281,14 @@ function holdRegulationPlenary(rawState, divisionId, proposed, options = {}) {
 			reason
 		});
 	}
+	const survivalMajorityOverride = survivalPressure.mobilized && (moreSchools || lessRelegation) && votesFor > votesAgainst && votesFor >= Math.floor(groupCount / 2) + 1;
 	const presFinal = evaluateLeaguePresidentFinalSay(state, leagueId, {
 		votesFor,
 		votesAgainst,
 		proposerSchoolId: proposerSchool?.id,
-		directorAutoApprove: Boolean(state.directorMode && !proposedByAI)
+		directorAutoApprove: Boolean(state.directorMode && !proposedByAI || survivalMajorityOverride)
 	});
-	const approved = presFinal.approved;
+	const approved = survivalMajorityOverride ? true : presFinal.approved;
 	const summaryChanges = changes.join(" · ");
 	const proposerLabel = proposerSchool ? proposerSchool.shortName : league.acronym;
 	const currentInDivCount = groupSchools.length;
@@ -57374,7 +58419,7 @@ function generateAiRegulationProposalForDivision(rawState, divisionId, options) 
 		nextState: state,
 		proposal: null
 	};
-	const skipId = !state.directorMode ? state.playerSchoolId : null;
+	const skipId = !state.directorMode && state.playerRole !== "carnavalesco" && !state.presidency?.councilOppositionMode ? state.playerSchoolId : null;
 	const aiSchools = groupSchools.filter((s) => s.id !== skipId);
 	if (aiSchools.length === 0) return {
 		nextState: state,
@@ -57387,6 +58432,67 @@ function generateAiRegulationProposalForDivision(rawState, divisionId, options) 
 	const eligibility = getDivisionRegulationEligibility(state, divisionId);
 	const baseRel = reg.baseRelegationCount ?? reg.relegationCount;
 	const groupCount = groupSchools.length;
+	const survivalPressure = evaluateAltaCupulaSurvivalPressure(state, divisionId, eligibility.maxTargetSchools);
+	const unprotectedAiSchools = aiSchools.filter((s) => !survivalPressure.protectedIds.includes(s.id));
+	if (survivalPressure.mobilized && unprotectedAiSchools.length > 0 && (survivalPressure.desiredExpansionDelta > 0 || survivalPressure.prefersRelegationCut && eligibility.canEditAccessRelegation)) {
+		const spokesperson = [...unprotectedAiSchools].sort((a, b) => getSchoolInfluence(b) + (b.lastRank >= Math.ceil(groupCount * .5) ? 18 : 0) - (getSchoolInfluence(a) + (a.lastRank >= Math.ceil(groupCount * .5) ? 18 : 0)))[0];
+		const proposedReg = survivalPressure.desiredExpansionDelta > 0 ? {
+			...reg,
+			targetSchoolCount: Math.min(eligibility.maxTargetSchools, survivalPressure.recommendedTarget)
+		} : {
+			...reg,
+			relegationCount: Math.max(1, (reg.baseRelegationCount ?? reg.relegationCount) - 1)
+		};
+		const survivalChanges = summarizeRegulationChanges(reg, proposedReg, div.city);
+		if (survivalChanges.length > 0) {
+			const manifestations = buildRegulationManifestations(state, divisionId, proposedReg, spokesperson.id);
+			const isExp = proposedReg.targetSchoolCount > reg.targetSchoolCount;
+			const title = isExp ? `Bloco de Sobrevivência: Expandir ${div.shortName} para ${proposedReg.targetSchoolCount} escolas` : `Bloco de Sobrevivência: Reduzir rebaixamento no ${div.shortName} para ${proposedReg.relegationCount} vaga(s)`;
+			const rationale = isExp ? `Com ${survivalPressure.shieldProtectedCount} escola(s) blindada(s) no ${div.shortName}, as ${survivalPressure.unprotectedCount} agremiações desprotegidas viram seu risco real de rebaixamento saltar de ${survivalPressure.baseRelegationOddsPct}% para ${survivalPressure.compressedRelegationOddsPct}% (${survivalPressure.compressionFactor}x). Lideradas por ${spokesperson.shortName}, formaram um Bloco de Sobrevivência para ampliar o grupo de ${reg.targetSchoolCount} para ${proposedReg.targetSchoolCount} escolas e diluir a zona de degola.` : `Diante das ${survivalPressure.shieldProtectedCount} blindagens no teto de ${reg.targetSchoolCount} escolas, ${spokesperson.shortName} lidera o Bloco de Sobrevivência para aliviar a zona de rebaixamento em plenária.`;
+			const proposal = {
+				id: `prop_surv_${state.year}_${divisionId}_${Date.now()}_${Math.floor(Math.random() * 1e3)}`,
+				year: state.year,
+				leagueId: div.leagueId,
+				divisionId,
+				proposerSchoolId: spokesperson.id,
+				proposerSchoolName: spokesperson.shortName,
+				proposerPresidentName: getSchoolPresidentName(spokesperson),
+				proposedByAI: true,
+				title,
+				rationale,
+				changes: survivalChanges,
+				proposedRegulation: proposedReg,
+				manifestations,
+				survivalBlocMeta: {
+					protectedCount: survivalPressure.shieldProtectedCount,
+					unprotectedCount: survivalPressure.unprotectedCount,
+					compressionFactor: survivalPressure.compressionFactor,
+					pressureScore: survivalPressure.pressureScore,
+					targetSchoolCountDelta: Math.max(0, proposedReg.targetSchoolCount - reg.targetSchoolCount),
+					baseRelegationOddsPct: survivalPressure.baseRelegationOddsPct,
+					compressedRelegationOddsPct: survivalPressure.compressedRelegationOddsPct
+				},
+				status: "pending"
+			};
+			const league = state.leagues[div.leagueId];
+			return {
+				proposal,
+				nextState: {
+					...state,
+					pendingRegulationProposals: [proposal, ...existing.filter((p) => p.year >= state.year - 1)],
+					news: [{
+						id: `news_surv_prop_${state.year}_${divisionId}_${Date.now()}`,
+						year: state.year,
+						city: div.city,
+						type: "regulation",
+						headline: `BLOCO DE SOBREVIVÊNCIA NA ${league?.acronym ?? div.shortName}: ${spokesperson.shortName} pauta expansão do grupo!`,
+						detail: rationale
+					}, ...state.news].slice(0, 60),
+					lastSavedAt: (/* @__PURE__ */ new Date()).toISOString()
+				}
+			};
+		}
+	}
 	const accessIdeas = [];
 	const sizeIdeas = [];
 	const technicalIdeas = [];
@@ -57735,12 +58841,37 @@ function votePendingRegulationProposal(rawState, proposalId, playerVote) {
 function maybeGenerateSeasonalAiProposals(rawState) {
 	let state = ensureCouncilsState(rawState);
 	const targetDivId = (state.playerSchoolId ? state.schools[state.playerSchoolId] : null)?.divisionId ?? state.selectedDivisionId;
-	if (targetDivId && Math.random() < .75) state = generateAiRegulationProposalForDivision(state, targetDivId, { aiAuto: true }).nextState;
+	const playerIsExecutive = !state.directorMode && state.playerRole !== "carnavalesco" && !state.presidency?.councilOppositionMode;
+	if (targetDivId) {
+		if (evaluateAltaCupulaSurvivalPressure(state, targetDivId).mobilized || Math.random() < .75) {
+			const gen = generateAiRegulationProposalForDivision(state, targetDivId, { aiAuto: true });
+			state = gen.nextState;
+			if (!playerIsExecutive && gen.proposal) {
+				const voted = holdRegulationPlenary(state, targetDivId, gen.proposal.proposedRegulation, {
+					proposerSchoolId: gen.proposal.proposerSchoolId,
+					proposedByAI: true,
+					aiAuto: true,
+					titleOverride: `${gen.proposal.title} · ${state.divisions[targetDivId]?.shortName ?? ""} (${state.year})`
+				});
+				state = {
+					...voted.nextState,
+					pendingRegulationProposals: (voted.nextState.pendingRegulationProposals ?? []).map((p) => p.id === gen.proposal.id ? {
+						...p,
+						status: "resolved"
+					} : p)
+				};
+			}
+		}
+	}
 	const otherDivIds = Object.keys(state.divisions).filter((dId) => dId !== targetDivId);
-	let resolvedElsewhere = 0;
+	let resolvedRegular = 0;
 	for (const dId of otherDivIds) {
-		if (resolvedElsewhere >= 2) break;
-		if (Math.random() > .24) continue;
+		const survival = evaluateAltaCupulaSurvivalPressure(state, dId);
+		const mustReact = survival.mobilized && (survival.desiredExpansionDelta > 0 || survival.prefersRelegationCut);
+		if (!mustReact) {
+			if (resolvedRegular >= 2) continue;
+			if (Math.random() > .24) continue;
+		}
 		const gen = generateAiRegulationProposalForDivision(state, dId, { aiAuto: true });
 		if (!gen.proposal) continue;
 		state = gen.nextState;
@@ -57757,9 +58888,58 @@ function maybeGenerateSeasonalAiProposals(rawState) {
 				status: "resolved"
 			} : p)
 		};
-		resolvedElsewhere += 1;
+		if (!mustReact) resolvedRegular += 1;
 	}
 	return state;
+}
+/**
+* Dispara reação imediata das escolas IA quando o jogador aumenta o número de protegidas
+* no Mod Alta Cúpula (protocola proposta do Bloco de Sobrevivência na plenária da divisão afetada).
+*/
+function triggerImmediateAltaCupulaAiReaction(rawState, divisionId) {
+	const survival = evaluateAltaCupulaSurvivalPressure(rawState, divisionId);
+	if (!survival.mobilized || survival.desiredExpansionDelta <= 0 && !survival.prefersRelegationCut) return {
+		nextState: rawState,
+		triggered: false
+	};
+	if (rawState.phase === "apuracao") return {
+		nextState: rawState,
+		triggered: false
+	};
+	const state = ensureCouncilsState(rawState);
+	if ((state.pendingRegulationProposals ?? []).find((p) => p.divisionId === divisionId && p.year === state.year && p.status === "pending")?.survivalBlocMeta) return {
+		nextState: state,
+		triggered: false
+	};
+	const gen = generateAiRegulationProposalForDivision(state, divisionId, { aiAuto: true });
+	if (!gen.proposal || !gen.proposal.survivalBlocMeta) return {
+		nextState: state,
+		triggered: false
+	};
+	if (!(!state.directorMode && state.playerRole !== "carnavalesco" && !state.presidency?.councilOppositionMode && Boolean(state.playerSchoolId && state.schools[state.playerSchoolId]?.divisionId === divisionId))) {
+		const voted = holdRegulationPlenary(gen.nextState, divisionId, gen.proposal.proposedRegulation, {
+			proposerSchoolId: gen.proposal.proposerSchoolId,
+			proposedByAI: true,
+			aiAuto: true,
+			titleOverride: `${gen.proposal.title} · ${state.divisions[divisionId]?.shortName ?? ""} (${state.year})`
+		});
+		return {
+			triggered: true,
+			summary: voted.voteRecord?.summary ?? gen.proposal.rationale,
+			nextState: {
+				...voted.nextState,
+				pendingRegulationProposals: (voted.nextState.pendingRegulationProposals ?? []).map((p) => p.id === gen.proposal.id ? {
+					...p,
+					status: "resolved"
+				} : p)
+			}
+		};
+	}
+	return {
+		triggered: true,
+		summary: gen.proposal.rationale,
+		nextState: gen.nextState
+	};
 }
 /**
 * Permite a uma escola indicar um representante (NÃO pode ser o presidente de escola!)
@@ -58076,18 +59256,49 @@ function getAlliedBlocInDivision(state, leaderSchoolId) {
 * A holding aliada assume o monopólio inicial (assentos do conselho + presidente indicado da holding)
 * e, ao fim do mandato de 5 anos, realiza eleições normais na nova liga.
 */
+/**
+* Retorna a sigla limpa de exibição de uma liga (jamais exibe prefixos técnicos como "CUSTOM_").
+*/
+function stripCustomLeaguePrefix(raw) {
+	return raw.replace(/^custom[\s_-]+/i, "").replace(/\bcustom[\s_-]*/gi, "").replace(/^liga_/i, "").replace(/_\d{4}(?:_\d+)?$/, "").replace(/_/g, " ").replace(/\s{2,}/g, " ").trim();
+}
+function getLeagueDisplayAcronym(state, leagueId) {
+	if (!leagueId) return "LIGA";
+	const league = state.leagues?.[leagueId];
+	if (league?.acronym?.trim()) {
+		const cleanedAcronym = stripCustomLeaguePrefix(league.acronym.trim());
+		if (cleanedAcronym) return cleanedAcronym.toUpperCase();
+	}
+	const cleaned = stripCustomLeaguePrefix(String(leagueId));
+	return cleaned ? cleaned.toUpperCase() : "LIGA";
+}
+function buildCleanBreakawayLeagueId(existingLeagues, acronym, year) {
+	const cleanCode = acronym.replace(/[^A-Z0-9]/gi, "").toUpperCase() || "NOVA";
+	let candidate = `LIGA_${cleanCode}_${year}`;
+	let suffix = 2;
+	while (existingLeagues[candidate]) {
+		candidate = `LIGA_${cleanCode}_${year}_${suffix}`;
+		suffix++;
+	}
+	return candidate;
+}
+/**
+* Funda uma NOVA LIGA independente na divisão quando uma aliança ultrapassa 50% das escolas do grupo.
+* Cria liga com nome/sigla limpos (sem "custom"), conselho/diretoria próprios, presidência independente
+* e caixa próprio (DivisionFundState independente com aporte fundador das aliadas).
+*/
 function foundBreakawayLeague(rawState, leaderSchoolId, params) {
-	const state = ensureCouncilsState(rawState);
+	const state = ensureDivisionFundsState(ensureCouncilsState(rawState));
 	const leader = state.schools[leaderSchoolId];
 	if (!leader) return {
 		nextState: state,
 		ok: false,
 		message: "Escola não encontrada."
 	};
-	if (!state.directorMode && (state.playerRole === "carnavalesco" || state.playerSchoolId !== leaderSchoolId)) return {
+	if (!params.aiAuto && !state.directorMode && (state.playerRole === "carnavalesco" || state.presidency?.councilOppositionMode || state.playerSchoolId !== leaderSchoolId)) return {
 		nextState: state,
 		ok: false,
-		message: "Jurisdição bloqueada: você só pode fundar uma nova liga pela sua própria agremiação e divisão."
+		message: "Jurisdição bloqueada: apenas a presidência em exercício da sua própria escola pode fundar uma nova liga na divisão."
 	};
 	const bloc = getAlliedBlocInDivision(state, leaderSchoolId);
 	if (!bloc.hasMajority && !state.directorMode) return {
@@ -58110,7 +59321,7 @@ function foundBreakawayLeague(rawState, leaderSchoolId, params) {
 	};
 	const div = state.divisions[bloc.divisionId];
 	const oldLeague = state.leagues[div.leagueId];
-	const newLeagueId = `CUSTOM_${acronym.replace(/[^A-Z0-9]/g, "")}_${state.year}`;
+	const newLeagueId = buildCleanBreakawayLeagueId(state.leagues, acronym, state.year);
 	const holdingIds = bloc.alliedSchools.map((s) => s.id);
 	const newLeague = {
 		id: newLeagueId,
@@ -58124,44 +59335,18 @@ function foundBreakawayLeague(rawState, leaderSchoolId, params) {
 		holdingSchoolIds: holdingIds
 	};
 	const maxSeats = Math.min(5, Math.max(3, holdingIds.length));
-	const newCouncil = {
-		leagueId: newLeagueId,
-		maxSeats,
-		memberSchoolIds: [...bloc.alliedSchools].sort((a, b) => a.id === leaderSchoolId ? -1 : b.id === leaderSchoolId ? 1 : comparePoliticalStanding(a, b)).slice(0, maxSeats).map((s) => s.id),
-		lastElectionYear: state.year,
-		president: {
-			name: presName,
-			nominatedBySchoolId: leader.id,
-			nominatedBySchoolName: `${leader.shortName} (Holding)`,
-			termStartYear: state.year,
-			termEndYear: state.year + 4,
-			isHoldingAppointee: true
-		},
-		presidentElectionHistory: [],
-		nominatedCandidateBySchool: {},
-		plenaryHistory: [{
-			id: `plen_break_${state.year}_${Date.now()}`,
-			year: state.year,
-			leagueId: newLeagueId,
-			divisionId: div.id,
-			type: "breakaway_league",
-			title: `Fundação da ${acronym} · Nova Liga do ${div.shortName}`,
-			summary: `Bloco aliado (${holdingIds.length}/${bloc.totalInDivision} escolas) fundou a ${name} (${acronym}), empossando ${presName} pela holding fundadora (mandato ${state.year}–${state.year + 4}).`,
-			votesFor: holdingIds.length,
-			votesAgainst: Math.max(0, bloc.totalInDivision - holdingIds.length),
-			decidedBySchoolId: leader.id,
-			decidedBySchoolName: leader.shortName,
-			decidedByPresidentName: getSchoolPresidentName(leader),
-			topPresidentVote: "for",
-			approved: true,
-			ballots: []
-		}]
-	};
+	const councilMembers = [...bloc.alliedSchools].sort((a, b) => a.id === leaderSchoolId ? -1 : b.id === leaderSchoolId ? 1 : comparePoliticalStanding(a, b)).slice(0, maxSeats).map((s) => s.id);
 	const nextSchools = { ...state.schools };
+	const divSchools = Object.values(nextSchools).filter((s) => s.divisionId === div.id);
+	let foundingTreasury = 0;
 	for (const id of holdingIds) {
 		const sc = nextSchools[id];
-		if (sc) nextSchools[id] = {
+		if (!sc) continue;
+		const seedContribution = Math.min(Math.round(div.baseBudget * .08), Math.max(0, Math.round(sc.budget * .035)));
+		foundingTreasury += seedContribution;
+		nextSchools[id] = {
 			...sc,
+			budget: sc.budget - seedContribution,
 			politicalInfluence: Math.min(100, getSchoolInfluence(sc) + 8)
 		};
 	}
@@ -58173,34 +59358,237 @@ function foundBreakawayLeague(rawState, leaderSchoolId, params) {
 			...params.newRegulation ?? {}
 		}
 	};
+	const prevFund = state.divisionFunds?.[div.id];
+	const baseAnnualCost = prevFund?.annualCostPerSchool ?? Math.round(div.baseBudget * .16);
+	const healthyTarget = Math.max(prevFund?.healthyTarget ?? Math.round(baseAnnualCost * Math.max(8, divSchools.length) * 1.1), Math.round(baseAnnualCost * Math.max(8, divSchools.length)));
+	const initialBalance = Math.max(Math.round(healthyTarget * .55), foundingTreasury + Math.round(div.baseBudget * .25));
+	const nextDivisionFunds = {
+		...state.divisionFunds ?? {},
+		[div.id]: {
+			...prevFund ?? {
+				divisionId: div.id,
+				year: state.year,
+				annualCostPerSchool: baseAnnualCost,
+				collectedThisYear: 0,
+				finesCollectedThisYear: 0,
+				obligations: {},
+				sizeVoteHistory: []
+			},
+			divisionId: div.id,
+			year: state.year,
+			balance: initialBalance,
+			healthyTarget,
+			collectedThisYear: foundingTreasury,
+			finesCollectedThisYear: 0,
+			deficitSurchargeActive: false,
+			sizeVoteHistory: []
+		}
+	};
+	const draftWithNewLeague = {
+		...state,
+		leagues: {
+			...state.leagues,
+			[newLeagueId]: newLeague
+		},
+		divisions: {
+			...state.divisions,
+			[div.id]: updatedDiv
+		},
+		schools: nextSchools,
+		divisionFunds: nextDivisionFunds
+	};
+	const relationsBySchool = seedLeaguePresidentRelations(draftWithNewLeague, newLeagueId, leader.id);
+	for (const allyId of holdingIds) relationsBySchool[allyId] = Math.max(relationsBySchool[allyId] ?? 72, 82);
+	const newCouncil = {
+		leagueId: newLeagueId,
+		maxSeats,
+		memberSchoolIds: councilMembers,
+		lastElectionYear: state.year,
+		president: {
+			name: presName,
+			nominatedBySchoolId: leader.id,
+			nominatedBySchoolName: `${leader.shortName} (Holding)`,
+			termStartYear: state.year,
+			termEndYear: state.year + 4,
+			isHoldingAppointee: true,
+			relationsBySchool,
+			sanctionCount: 0,
+			vetoCount: 0
+		},
+		presidentElectionHistory: [],
+		nominatedCandidateBySchool: {},
+		plenaryHistory: [{
+			id: `plen_break_${state.year}_${Date.now()}`,
+			year: state.year,
+			leagueId: newLeagueId,
+			divisionId: div.id,
+			type: "breakaway_league",
+			title: `Fundação da ${acronym} · Nova Liga do ${div.shortName}`,
+			summary: `Bloco aliado (${holdingIds.length}/${bloc.totalInDivision} escolas) fundou a ${name} (${acronym}) com diretoria e caixa próprios, empossando ${presName} pela holding fundadora (mandato ${state.year}–${state.year + 4}).`,
+			votesFor: holdingIds.length,
+			votesAgainst: Math.max(0, bloc.totalInDivision - holdingIds.length),
+			decidedBySchoolId: leader.id,
+			decidedBySchoolName: leader.shortName,
+			decidedByPresidentName: getSchoolPresidentName(leader),
+			topPresidentVote: "for",
+			approved: true,
+			ballots: []
+		}]
+	};
+	const assembledState = ensureEliteHoldingsState({
+		...draftWithNewLeague,
+		councils: {
+			...state.councils,
+			[newLeagueId]: newCouncil
+		},
+		news: [{
+			id: `news_break_${state.year}_${newLeagueId}`,
+			year: state.year,
+			city: div.city,
+			type: "regulation",
+			headline: params.aiAuto ? `ALIANÇA IA FUNDA NOVA LIGA: ${acronym} assume o ${div.shortName}!` : `REVOLUÇÃO NO SAMBA: Aliança funda a ${acronym} no ${div.shortName}!`,
+			detail: `${holdingIds.length} escolas lideradas por ${leader.shortName} romperam com a ${oldLeague?.acronym ?? "antiga liga"} e criaram a ${name} (${acronym}) com caixa e diretoria próprios, sob presidência de ${presName}.`
+		}, ...state.news].slice(0, 60),
+		lastSavedAt: (/* @__PURE__ */ new Date()).toISOString()
+	});
 	return {
 		ok: true,
-		message: `Histórico! ${name} (${acronym}) fundada no ${div.shortName} com ${holdingIds.length} aliadas. ${presName} assume pela holding até ${state.year + 4}.`,
-		nextState: {
-			...state,
-			leagues: {
-				...state.leagues,
-				[newLeagueId]: newLeague
-			},
-			divisions: {
-				...state.divisions,
-				[div.id]: updatedDiv
-			},
-			councils: {
-				...state.councils,
-				[newLeagueId]: newCouncil
-			},
-			schools: nextSchools,
-			news: [{
-				id: `news_break_${state.year}_${newLeagueId}`,
-				year: state.year,
-				city: div.city,
-				type: "regulation",
-				headline: `REVOLUÇÃO NO SAMBA: Aliança funda a ${acronym} no ${div.shortName}!`,
-				detail: `${holdingIds.length} escolas lideradas por ${leader.shortName} romperam com a ${oldLeague?.acronym ?? "antiga liga"} e criaram a ${name}, com ${presName} na presidência da holding.`
-			}, ...state.news].slice(0, 60),
-			lastSavedAt: (/* @__PURE__ */ new Date()).toISOString()
+		message: `Histórico! ${name} (${acronym}) fundada no ${div.shortName} com ${holdingIds.length} aliadas, caixa próprio e diretoria independente. ${presName} assume pela holding até ${state.year + 4}.`,
+		nextState: assembledState
+	};
+}
+var AI_BREAKAWAY_LEAGUE_TEMPLATES = [
+	{
+		city: "RJ",
+		name: "Liga Independente do Sambódromo",
+		acronym: "LISA"
+	},
+	{
+		city: "RJ",
+		name: "União das Escolas da Sapucaí",
+		acronym: "UNES"
+	},
+	{
+		city: "RJ",
+		name: "Liga Popular do Carnaval Carioca",
+		acronym: "LPCC"
+	},
+	{
+		city: "RJ",
+		name: "Associação Nova do Samba do Rio",
+		acronym: "ANSR"
+	},
+	{
+		city: "RJ",
+		name: "Frente Independente do Samba",
+		acronym: "FISA"
+	},
+	{
+		city: "SP",
+		name: "Liga Independente do Anhembi",
+		acronym: "LIAN"
+	},
+	{
+		city: "SP",
+		name: "União Paulista das Escolas de Samba",
+		acronym: "UPES"
+	},
+	{
+		city: "SP",
+		name: "Liga Nova do Carnaval Paulistano",
+		acronym: "LNCP"
+	},
+	{
+		city: "SP",
+		name: "Associação Independente do Samba SP",
+		acronym: "AISP"
+	},
+	{
+		city: "SP",
+		name: "Frente das Agremiações Paulistanas",
+		acronym: "FRAP"
+	},
+	{
+		name: "Liga Autônoma do Samba",
+		acronym: "LASA"
+	},
+	{
+		name: "União Independente do Carnaval",
+		acronym: "UICA"
+	}
+];
+/**
+* Dinâmica autônoma da IA: quando escolas controladas pela IA formam uma aliança majoritária (>50%)
+* em uma divisão sob atrito político/institucional (baixa relação com a presidência atual, bloco fora
+* da Holding, pressão de sobrevivência ou crise financeira), a aliança rompe e funda sua própria liga
+* independente com caixa e diretoria próprios!
+*/
+function evaluateAiAllianceBreakawayLeagues(rawState, options) {
+	let state = ensureDivisionFundsState(ensureCouncilsState(rawState));
+	const foundedLeagueIds = [];
+	const playerExecSchoolId = !state.directorMode && state.playerRole !== "carnavalesco" && !state.presidency?.councilOppositionMode ? state.playerSchoolId : null;
+	const existingAcronyms = new Set(Object.values(state.leagues).map((l) => l.acronym.trim().toUpperCase()));
+	const forbiddenNames = new Set(Object.values(state.schools).map((s) => (s.presidentName ?? "").toLowerCase()));
+	for (const c of Object.values(state.councils ?? {})) if (c.president?.name) forbiddenNames.add(c.president.name.toLowerCase());
+	for (const divId of Object.keys(state.divisions)) {
+		if (foundedLeagueIds.length >= 1 && !options?.forceCheck) break;
+		const div = state.divisions[divId];
+		const curLeague = state.leagues[div.leagueId];
+		if (!div || !curLeague) continue;
+		if (curLeague.isBreakaway && state.year - (curLeague.foundedYear ?? 0) < 4) continue;
+		const divSchools = Object.values(state.schools).filter((s) => s.divisionId === divId).sort(comparePoliticalStanding);
+		if (divSchools.length < 4) continue;
+		const council = state.councils?.[div.leagueId];
+		const holdingSet = new Set(council?.eliteHolding?.members?.map((m) => m.schoolId) ?? council?.memberSchoolIds ?? []);
+		const survival = evaluateAltaCupulaSurvivalPressure(state, divId);
+		let bestCandidate = null;
+		for (const candidate of divSchools) {
+			if (candidate.id === playerExecSchoolId) continue;
+			const bloc = getAlliedBlocInDivision(state, candidate.id);
+			if (!bloc.hasMajority) continue;
+			const avgPresRel = bloc.alliedSchools.reduce((acc, sc) => acc + (council?.president?.relationsBySchool?.[sc.id] ?? 58), 0) / Math.max(1, bloc.alliedSchools.length);
+			const outsiderShare = bloc.alliedSchools.filter((s) => !holdingSet.has(s.id)).length / Math.max(1, bloc.alliedSchools.length);
+			const avgInf = bloc.alliedSchools.reduce((acc, sc) => acc + getSchoolInfluence(sc), 0) / Math.max(1, bloc.alliedSchools.length);
+			let frictionScore = 0;
+			if (avgPresRel < 52) frictionScore += 32;
+			else if (avgPresRel < 60) frictionScore += 16;
+			if (outsiderShare >= .55) frictionScore += 28;
+			if (div.regulation.viradaDeMesaActive || div.regulation.viradaDeMesaSourceYear === state.year - 1) frictionScore += 18;
+			if (survival.mobilized && survival.pressureScore >= 55) frictionScore += 26;
+			if (bloc.alliedSchools.length >= bloc.requiredForMajority + 1) frictionScore += 16;
+			if (avgInf >= 68) frictionScore += 14;
+			if (state.divisionFunds?.[divId]?.deficitSurchargeActive) frictionScore += 22;
+			if (!bestCandidate || frictionScore > bestCandidate.score) bestCandidate = {
+				leader: candidate,
+				bloc,
+				score: frictionScore
+			};
 		}
+		if (!bestCandidate) continue;
+		if (!options?.forceCheck && bestCandidate.score < 38) continue;
+		const triggerChance = options?.forceCheck ? 1 : Math.min(.75, .18 + Math.max(0, bestCandidate.score - 34) * .011);
+		if (Math.random() > triggerChance) continue;
+		const chosenTpl = AI_BREAKAWAY_LEAGUE_TEMPLATES.filter((t) => (!t.city || t.city === div.city) && !existingAcronyms.has(t.acronym))[0] ?? {
+			name: `Liga Independente ${div.shortName} ${state.year}`,
+			acronym: `LI${div.city}${String(state.year).slice(-2)}`
+		};
+		existingAcronyms.add(chosenTpl.acronym);
+		const execName = generateIndependentLeagueExecName(`ai-breakaway-${divId}-${state.year}-${bestCandidate.leader.id}`, forbiddenNames);
+		forbiddenNames.add(execName.toLowerCase());
+		const res = foundBreakawayLeague(state, bestCandidate.leader.id, {
+			name: chosenTpl.name,
+			acronym: chosenTpl.acronym,
+			holdingPresidentName: execName,
+			aiAuto: true
+		});
+		if (res.ok) {
+			state = res.nextState;
+			foundedLeagueIds.push(state.divisions[divId].leagueId);
+		}
+	}
+	return {
+		nextState: state,
+		foundedLeagueIds
 	};
 }
 /**
@@ -58828,8 +60216,10 @@ function computeCompensatoryRelegationSpec(division, currentSchoolCount, incomin
 		cutoffRank: currentSchoolCount + 1,
 		preservedPenultimateRank: currentSchoolCount
 	};
-	const rawBaseRel = Math.max(1, reg.baseRelegationCount ?? reg.previousRelegationCount ?? (reg.relegationCount > 0 ? reg.relegationCount : INITIAL_DIVISIONS[division.id].regulation.relegationCount));
-	const baseRel = currentSchoolCount <= 12 ? 1 : rawBaseRel;
+	const fallbackBaseRel = Math.max(1, INITIAL_DIVISIONS[division.id]?.regulation.relegationCount ?? 1);
+	const storedBaseRel = typeof reg.baseRelegationCount === "number" && reg.baseRelegationCount > 0 ? reg.baseRelegationCount : typeof reg.previousRelegationCount === "number" && reg.previousRelegationCount > 0 ? reg.previousRelegationCount : reg.relegationCount > 0 && (reg.compensatoryRelegationAdded ?? 0) > 0 ? Math.max(1, reg.relegationCount - (reg.compensatoryRelegationAdded ?? 0)) : reg.relegationCount > 0 ? reg.relegationCount : fallbackBaseRel;
+	const rawTarget = Math.max(4, reg.targetSchoolCount || INITIAL_DIVISIONS[division.id]?.regulation.targetSchoolCount || currentSchoolCount);
+	const baseRel = rawTarget <= 12 ? 1 : Math.max(1, Math.min(storedBaseRel, Math.max(1, rawTarget - 2)));
 	if (reg.expansionRelegationCancelled) return {
 		baseRel,
 		excess: 0,
@@ -58838,7 +60228,7 @@ function computeCompensatoryRelegationSpec(division, currentSchoolCount, incomin
 		cutoffRank: currentSchoolCount + 1,
 		preservedPenultimateRank: currentSchoolCount
 	};
-	const target = Math.max(baseRel + 2, reg.targetSchoolCount || currentSchoolCount);
+	const target = Math.max(baseRel + 2, rawTarget);
 	const originalCutoffRank = Math.max(3, target - baseRel + 1);
 	const preservedPenultimateRank = Math.max(2, originalCutoffRank - 1);
 	if (currentSchoolCount <= target) {
@@ -58866,18 +60256,19 @@ function computeCompensatoryRelegationSpec(division, currentSchoolCount, incomin
 		};
 	}
 	const excess = currentSchoolCount - target;
-	const compRel = Math.max(baseRel + excess, currentSchoolCount - preservedPenultimateRank);
-	const balanceRel = typeof incomingPromotions === "number" ? Math.max(baseRel + excess, currentSchoolCount + Math.max(0, incomingPromotions) - target) : compRel;
-	const effectiveRel = Math.min(Math.max(1, currentSchoolCount - 2), typeof incomingPromotions === "number" ? balanceRel : compRel);
+	const expectedIncoming = typeof incomingPromotions === "number" ? Math.max(0, Math.min(incomingPromotions, baseRel)) : baseRel;
+	const maxPreservingPenultimate = Math.max(1, currentSchoolCount - preservedPenultimateRank);
+	const exactTargetReturnRel = Math.max(1, excess + expectedIncoming);
+	const effectiveRel = Math.min(Math.max(1, currentSchoolCount - 2), maxPreservingPenultimate, exactTargetReturnRel);
 	const added = Math.max(0, effectiveRel - baseRel);
-	const cutoffRank = Math.max(3, currentSchoolCount - effectiveRel + 1);
+	const cutoffRank = Math.max(originalCutoffRank, currentSchoolCount - effectiveRel + 1);
 	return {
 		baseRel,
 		excess,
 		effectiveRel,
 		added,
 		cutoffRank,
-		preservedPenultimateRank: Math.max(2, cutoffRank - 1)
+		preservedPenultimateRank: Math.max(preservedPenultimateRank, cutoffRank - 1)
 	};
 }
 function syncCompensatoryRelegationForDivision(division, currentSchoolCount, nextYear, incomingPromotions, reason) {
@@ -60081,7 +61472,7 @@ function computeQuadraProfile(school, div, year) {
 * - Aplica bônus de arrecadação da quadra (bilheteria/bar mensal)
 */
 function runMonthlyBinaryAiTick(state, monthIndex) {
-	const playerManagedId = !state.directorMode && state.playerSchoolId ? state.playerSchoolId : null;
+	const playerManagedId = !state.directorMode && !state.presidency?.councilOppositionMode && state.playerSchoolId ? state.playerSchoolId : null;
 	const schoolIds = Object.keys(state.schools);
 	const bitmasks = new Uint32Array(schoolIds.length);
 	let nextState = state;
@@ -60711,7 +62102,7 @@ function advancePreparationMonth(state, options) {
 		...regNotes,
 		...sponsorNotes
 	];
-	const playerSchool = !fundProcessed.directorMode && fundProcessed.playerSchoolId ? nextSchools[fundProcessed.playerSchoolId] : null;
+	const playerSchool = !fundProcessed.directorMode && !fundProcessed.presidency?.councilOppositionMode && fundProcessed.playerSchoolId ? nextSchools[fundProcessed.playerSchoolId] : null;
 	if (playerSchool) {
 		const div = state.divisions[playerSchool.divisionId];
 		const schoolPros = Object.values(state.professionals).filter((p) => p.schoolId === playerSchool.id);
@@ -64340,7 +65731,7 @@ var PRESS_TONES = [
 function LeagueAppealsPanel({ state, leagueId, managedSchoolId, onFileAppeal, onVoteAppeal, onIssuePressStatement, onGoToDiplomacy }) {
 	const leagueDivisions = import_react.useMemo(() => Object.values(state.divisions).filter((d) => d.leagueId === leagueId).sort((a, b) => a.tier - b.tier), [state.divisions, leagueId]);
 	const managedSchool = state.schools[managedSchoolId];
-	const isCarnavalesco = state.playerRole === "carnavalesco" && !state.directorMode;
+	const isCarnavalesco = (state.playerRole === "carnavalesco" || Boolean(state.presidency?.councilOppositionMode)) && !state.directorMode;
 	const [divisionId, setDivisionId] = import_react.useState(leagueDivisions.find((d) => d.id === managedSchool?.divisionId)?.id ?? leagueDivisions[0].id);
 	const [selectedType, setSelectedType] = import_react.useState("erro_tecnico_pista");
 	const [targetSchoolId, setTargetSchoolId] = import_react.useState("");
@@ -65079,7 +66470,7 @@ function LeagueAppealsPanel({ state, leagueId, managedSchoolId, onFileAppeal, on
 function DiplomacyPanel({ state, leagueId, managedSchoolId, onDiplomacyAction }) {
 	const managedSchool = state.schools[managedSchoolId];
 	const managedDiv = state.divisions[managedSchool.divisionId];
-	const isCarnavalesco = state.playerRole === "carnavalesco" && !state.directorMode;
+	const isCarnavalesco = (state.playerRole === "carnavalesco" || Boolean(state.presidency?.councilOppositionMode)) && !state.directorMode;
 	const [scope, setScope] = import_react.useState("my_div");
 	const [query, setQuery] = import_react.useState("");
 	const priceIndex = getPriceIndex(state);
@@ -65212,7 +66603,7 @@ function DiplomacyPanel({ state, leagueId, managedSchoolId, onDiplomacyAction })
 						type: "button",
 						onClick: () => setScope("league"),
 						className: `flex-1 sm:flex-none min-h-[36px] rounded-md px-3 py-1.5 text-xs font-medium cursor-pointer ${scope === "league" ? "bg-[#D4AF37] text-[#090B10]" : "text-[#98A0B3] hover:text-[#F1EFEA]"}`,
-						children: ["Toda a ", leagueId]
+						children: ["Toda a ", getLeagueDisplayAcronym(state, leagueId)]
 					})]
 				}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 					className: "relative w-full sm:w-64",
@@ -65434,7 +66825,7 @@ function EliteHoldingPanel({ state: rawState, leagueId, managedSchoolId, onHoldi
 	const managedSchool = state.schools[managedSchoolId];
 	const managedDiv = managedSchool ? state.divisions[managedSchool.divisionId] : void 0;
 	const isPlayerInThisLeague = Boolean(managedDiv && managedDiv.leagueId === leagueId);
-	const isCarnavalesco = state.playerRole === "carnavalesco" && !state.directorMode;
+	const isCarnavalesco = (state.playerRole === "carnavalesco" || Boolean(state.presidency?.councilOppositionMode)) && !state.directorMode;
 	const canAct = Boolean(onHoldingAction && isPlayerInThisLeague && !isCarnavalesco);
 	const commandingPatrons = import_react.useMemo(() => {
 		if (!holding) return [];
@@ -66592,7 +67983,7 @@ function LeagueFundPanel({ state, leagueId, managedSchoolId, onPayCaixinha, onSu
 	const isBottom = isBottomTierDivision(division);
 	const isTop = division.tier === 1;
 	const isPlayerInDiv = managedSchool?.divisionId === division.id;
-	const isCarnavalesco = state.playerRole === "carnavalesco" && !state.directorMode;
+	const isCarnavalesco = (state.playerRole === "carnavalesco" || Boolean(state.presidency?.councilOppositionMode)) && !state.directorMode;
 	const playerOb = isPlayerInDiv ? fund.obligations[managedSchool.id] : void 0;
 	const regEligibility = getDivisionRegulationEligibility(state, division.id);
 	const alreadySubmittedRegThisSeason = hasPlayerSubmittedRegulationProposalThisSeason(state, division.id);
@@ -68596,8 +69987,9 @@ function RegulationEditor({ state, leagueId, onSubmitProposal, onVotePendingProp
 	const isDivisionApuracaoDone = Boolean(state.apuracaoCompleted[division.id]) || state.phase === "offseason";
 	const threatenedBigSchools = isDivisionApuracaoDone && !isBottomTier ? getThreatenedBigSchools(state, division.id) : [];
 	const isCarnavalesco = state.playerRole === "carnavalesco" && !state.directorMode;
+	const isCouncilOpposition = Boolean(state.presidency?.councilOppositionMode && !state.directorMode);
 	const topCouncilSchool = getTopConsideredCouncilSchool(state, leagueId);
-	const playerSchoolInThisDiv = !state.directorMode && !isCarnavalesco && Boolean(state.playerSchoolId && state.schools[state.playerSchoolId]?.divisionId === division.id);
+	const playerSchoolInThisDiv = !state.directorMode && !isCarnavalesco && !isCouncilOpposition && Boolean(state.playerSchoolId && state.schools[state.playerSchoolId]?.divisionId === division.id);
 	const canActInDiv = state.directorMode || playerSchoolInThisDiv;
 	canActInDiv && isPlayerDecisivePresident(state, leagueId);
 	const caixinhaBounds = evaluateCaixinhaAccessRelegationBounds(state, division.id);
@@ -68780,6 +70172,35 @@ function RegulationEditor({ state, leagueId, onSubmitProposal, onVotePendingProp
 							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 								className: "pt-1 text-xs font-medium text-[#F2D675]",
 								children: ["Alterações: ", prop.changes.join(" · ")]
+							}),
+							prop.survivalBlocMeta && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200",
+								children: [
+									/* @__PURE__ */ import_jsx_runtime.jsxs("strong", {
+										className: "text-amber-100",
+										children: [
+											"Bloco de Sobrevivência contra Mod Alta Cúpula (",
+											prop.survivalBlocMeta.unprotectedCount,
+											" desprotegidas vs ",
+											prop.survivalBlocMeta.protectedCount,
+											" blindadas):"
+										]
+									}),
+									" ",
+									"risco real de descenso saltou de",
+									" ",
+									/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+										className: "font-mono font-semibold",
+										children: [prop.survivalBlocMeta.baseRelegationOddsPct, "%"]
+									}),
+									" para",
+									" ",
+									/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+										className: "font-mono font-semibold text-amber-100",
+										children: [prop.survivalBlocMeta.compressedRelegationOddsPct, "%"]
+									}),
+									". O bloco pode aprovar a expansão por maioria absoluta na plenária."
+								]
 							})
 						]
 					}), onVotePendingProposal && state.phase !== "apuracao" && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
@@ -69833,7 +71254,7 @@ function CouncilView({ state, managedSchoolId, initialSubTab = "holding", onLobb
 							type: "button",
 							onClick: () => setSelectedLeagueId(lId),
 							className: `min-h-[36px] rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${selectedLeagueId === lId ? "bg-[#D4AF37] font-semibold text-[#090B10]" : "text-[#98A0B3] hover:text-[#F1EFEA]"}`,
-							children: [lId, isMine && !state.directorMode ? " · Sua" : ""]
+							children: [getLeagueDisplayAcronym(state, lId), isMine && !state.directorMode ? " · Sua" : ""]
 						}, lId);
 					})
 				})]
@@ -69867,7 +71288,7 @@ function CouncilView({ state, managedSchoolId, initialSubTab = "holding", onLobb
 								}),
 								/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
 									className: "mt-0.5 text-base font-semibold text-[#F7F5F0] sm:truncate",
-									children: isCarnavalesco ? "Carnavalesco(a) · Apenas presidentes da Holding integram o Conselho" : !isPlayerInThisLeague ? `Você preside ${managedSchool.shortName} (${managedDiv.leagueId})` : playerIsTop ? `${getSchoolPresidentName(managedSchool)} · Conselheiro Decisor da Holding` : playerIsMember ? `${getSchoolPresidentName(managedSchool)} · Conselheiro (Holding ${league.acronym})` : `${getSchoolPresidentName(managedSchool)} · Fora da Holding / Conselho`
+									children: isCarnavalesco ? "Carnavalesco(a) · Apenas presidentes da Holding integram o Conselho" : state.presidency?.councilOppositionMode && !state.directorMode ? `Conselheiro Deliberativo (${managedSchool.shortName}) · Presidência da escola sob gestão da IA` : !isPlayerInThisLeague ? `Você preside ${managedSchool.shortName} (${getLeagueDisplayAcronym(state, managedDiv.leagueId)})` : playerIsTop ? `${getSchoolPresidentName(managedSchool)} · Conselheiro Decisor da Holding` : playerIsMember ? `${getSchoolPresidentName(managedSchool)} · Conselheiro (Holding ${league.acronym})` : `${getSchoolPresidentName(managedSchool)} · Fora da Holding / Conselho`
 								}),
 								topSchool && /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
 									className: "mt-0.5 text-xs text-[#98A0B3]",
@@ -69896,7 +71317,7 @@ function CouncilView({ state, managedSchoolId, initialSubTab = "holding", onLobb
 								})
 							]
 						})]
-					}), isPlayerInThisLeague && !state.directorMode && !isCarnavalesco && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					}), isPlayerInThisLeague && !state.directorMode && !isCarnavalesco && !state.presidency?.councilOppositionMode && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 						className: "flex flex-wrap items-center gap-2 shrink-0",
 						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 							type: "button",
@@ -72049,7 +73470,7 @@ function MarketView({ state, schoolId, onHire, onFire, onRenew, onRespondStaffPo
 										className: "text-[11px] text-[#C6CBD6]",
 										children: offer.reason
 									}),
-									!isCarnavalesco && onRespondStaffPoachOffer && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									!isExecutiveReadOnly && onRespondStaffPoachOffer && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 										className: "flex flex-wrap gap-2 pt-1",
 										children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 											type: "button",
@@ -72471,7 +73892,7 @@ function MarketView({ state, schoolId, onHire, onFire, onRenew, onRespondStaffPo
 									})(),
 									/* @__PURE__ */ import_jsx_runtime.jsx("div", {
 										className: "space-y-3 border-t border-white/8 pt-4",
-										children: isCarnavalesco ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [selectedPro.schoolId !== school.id && selectedQuote && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										children: isExecutiveReadOnly ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [selectedPro.schoolId !== school.id && selectedQuote && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 											className: "space-y-1.5 bg-[#0B0E14] rounded-lg p-3 text-xs",
 											children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 												className: "flex justify-between",
@@ -72802,6 +74223,21 @@ function MarketView({ state, schoolId, onHire, onFire, onRenew, onRespondStaffPo
 * @license
 * SPDX-License-Identifier: Apache-2.0
 */
+function formatWikiDivisionLabel(label) {
+	const cleaned = label.replace(/\s*\((?:RJ|SP)\)\s*/gi, "").replace(/\s+(?:RJ|SP)$/i, "").trim();
+	if (/^grupo\s+especial$/i.test(cleaned)) return "Especial";
+	if (/^grupo\s+de\s+acesso\s+/i.test(cleaned)) return cleaned.replace(/^grupo\s+de\s+/i, "");
+	if (/^grupo\s+de\s+avalia[cç][aã]o$/i.test(cleaned)) return "Avaliação";
+	if (/^grupo\s+especial\s+de\s+bairros$/i.test(cleaned)) return "Especial de Bairros";
+	return cleaned || label;
+}
+function formatWikiComposers(raw) {
+	if (!raw) return void 0;
+	return raw.replace(/\s*\([^)]*\)\s*$/g, "").replace(/^compositores\s*:\s*/i, "").replace(/\s{2,}/g, " ").trim() || void 0;
+}
+function resolveFallbackComposers(school, year, tier) {
+	return formatWikiComposers(generateSambaCandidates(school.id, year, school.community, tier, 0, null)[0]?.composers);
+}
 var CURATED_ALMANACS = {
 	rj_portela: {
 		founders: "Paulo da Portela, Antônio Caetano e Antônio Rufino",
@@ -75854,15 +77290,18 @@ function buildSchoolAlmanac(school, state) {
 		else if (row.status === "relegated") status = "relegated";
 		else if (row.rank === 2) status = "runner_up";
 		else if (row.rank <= 5 && divTier === 1) status = "top5";
+		const resolvedComposers = formatWikiComposers(row.paradeDetails?.sambaComposers) ?? resolveFallbackComposers(school, h.year, divTier);
 		simByYear.set(h.year, {
 			year: h.year,
 			divisionLabel: h.divisionName,
+			shortDivisionLabel: formatWikiDivisionLabel(h.divisionName),
 			tier: divTier,
 			rank: row.rank,
 			totalSchools: h.standings.length,
 			scoreTenths: row.finalTotalTenths,
 			penaltyTenths: row.totalPenaltyTenths,
 			enredo: enrEntry?.title ?? row.enredoTitle ?? (h.championId === school.id ? h.championEnredo : "Desfile Oficial"),
+			sambaComposers: resolvedComposers,
 			carnavalesco: row.carnavalescoName ?? enrEntry?.carnavalescoName,
 			status,
 			source: "simulated"
@@ -75880,15 +77319,18 @@ function buildSchoolAlmanac(school, state) {
 			else if (cur.status === "relegated") status = "relegated";
 			else if (cur.rank === 2) status = "runner_up";
 			else if (cur.rank <= 5 && baseTier === 1) status = "top5";
+			const curComposers = formatWikiComposers(cur.sambaComposers ?? school.preparation.samba?.composers) ?? resolveFallbackComposers(school, state.year, baseTier);
 			simByYear.set(state.year, {
 				year: state.year,
 				divisionLabel: currentDiv.shortName,
+				shortDivisionLabel: formatWikiDivisionLabel(currentDiv.shortName),
 				tier: baseTier,
 				rank: cur.rank,
 				totalSchools: curList.length,
 				scoreTenths: cur.finalTotalTenths,
 				penaltyTenths: cur.totalPenaltyTenths,
 				enredo: enrCur?.title ?? school.preparation.enredo?.title ?? cur.enredoTitle ?? "Desfile Oficial",
+				sambaComposers: curComposers,
 				carnavalesco: enrCur?.carnavalescoName ?? carnPro?.name,
 				status,
 				source: "simulated"
@@ -75940,31 +77382,50 @@ function buildSchoolAlmanac(school, state) {
 			idx++;
 		}
 	}
-	const presChanges = (state.changeLog ?? []).filter((ev) => ev.schoolId === school.id && ev.type === "president" && (ev.reason === "election" || ev.reason === "impeachment")).sort((a, b) => a.year - b.year);
-	for (const ev of presChanges) if (ev.previousName && !presidents.some((p) => p.name === ev.previousName && p.endYear === ev.year - 1)) presidents.push({
-		name: ev.previousName,
-		period: `até ${ev.year - 1}`,
-		startYear: Math.max(firstSimYear, ev.year - 3),
-		endYear: ev.year - 1,
-		note: ev.reason === "impeachment" ? "Afastado por impeachment" : "Encerrou mandato em eleição",
-		source: "simulated"
-	});
-	const currentPresName = getSchoolPresidentName(school);
-	const currentPresStart = school.presidentTermStartYear ?? state.year;
-	const lastPres = presidents[presidents.length - 1];
-	if (lastPres && lastPres.name.toLowerCase().includes(currentPresName.toLowerCase())) {
-		lastPres.endYear = null;
-		lastPres.period = `${lastPres.startYear}–atual`;
-		lastPres.isCurrent = true;
-	} else presidents.push({
-		name: currentPresName,
-		period: `${currentPresStart}–atual`,
-		startYear: currentPresStart,
-		endYear: null,
-		isCurrent: true,
-		note: `Mandato vigente até ${school.presidentTermEndYear ?? state.year + 2}`,
-		source: "simulated"
-	});
+	const isPlayerExec = !state.directorMode && state.playerRole !== "carnavalesco" && !state.presidency?.councilOppositionMode && state.playerSchoolId === school.id;
+	const trackedHistory = ensureSchoolPresidentHistory({
+		...school,
+		presidentName: getSchoolPresidentName(school)
+	}, state.year, state.changeLog, isPlayerExec);
+	for (const entry of trackedHistory) {
+		const isCurrentEntry = entry.endYear === null;
+		const entryEnd = isCurrentEntry ? null : entry.endYear;
+		const periodText = isCurrentEntry ? `${entry.firstStartYear}–atual` : entry.firstStartYear === entryEnd ? `${entry.firstStartYear}` : `${entry.firstStartYear}–${entryEnd}`;
+		const termNoteParts = [];
+		if (isCurrentEntry) {
+			if (entry.termsCount > 1) termNoteParts.push(`${entry.termsCount}º mandato consecutivo`);
+			termNoteParts.push(`mandato vigente até ${school.presidentTermEndYear ?? state.year + 2}`);
+		} else if (entry.endReason === "impeachment") termNoteParts.push("Afastado por impeachment");
+		else if (entry.endReason === "election_lost") termNoteParts.push(entry.termsCount > 1 ? `Encerrou ciclo após ${entry.termsCount} mandatos em eleição` : "Encerrou mandato em eleição");
+		else if (entry.termsCount > 1) termNoteParts.push(`${entry.termsCount} mandatos consecutivos`);
+		if (entry.isPlayer) termNoteParts.push("Gestão do Jogador");
+		const noteText = termNoteParts.length > 0 ? termNoteParts.join(" · ") : void 0;
+		const matchingHistorical = presidents.find((p) => p.source !== "simulated" && (p.name.toLowerCase().includes(entry.name.toLowerCase()) || entry.name.toLowerCase().includes(p.name.toLowerCase())) && (p.endYear === null || p.endYear >= entry.firstStartYear - 2));
+		if (matchingHistorical) {
+			const mergedStart = Math.min(matchingHistorical.startYear, entry.firstStartYear);
+			matchingHistorical.startYear = mergedStart;
+			matchingHistorical.endYear = entryEnd;
+			matchingHistorical.period = isCurrentEntry ? `${mergedStart}–atual` : mergedStart === entryEnd ? `${mergedStart}` : `${mergedStart}–${entryEnd}`;
+			matchingHistorical.isCurrent = isCurrentEntry;
+			if (entry.titlesWon && entry.titlesWon > 0) matchingHistorical.titles = (matchingHistorical.titles ?? 0) + entry.titlesWon;
+			if (noteText) matchingHistorical.note = matchingHistorical.note ? `${matchingHistorical.note} · ${noteText}` : noteText;
+		} else presidents.push({
+			name: entry.name,
+			period: periodText,
+			startYear: entry.firstStartYear,
+			endYear: entryEnd,
+			titles: entry.titlesWon && entry.titlesWon > 0 ? entry.titlesWon : void 0,
+			isCurrent: isCurrentEntry,
+			note: noteText,
+			source: "simulated"
+		});
+	}
+	const activeSim = presidents.find((p) => p.isCurrent);
+	for (const p of presidents) if (!p.isCurrent && p.endYear === null) {
+		const fallbackEnd = activeSim ? Math.max(p.startYear, activeSim.startYear - 1) : lastArchiveYear;
+		p.endYear = fallbackEnd;
+		p.period = p.startYear === fallbackEnd ? `${p.startYear}` : `${p.startYear}–${fallbackEnd}`;
+	}
 	presidents.sort((a, b) => {
 		if (a.isCurrent && !b.isCurrent) return -1;
 		if (!a.isCurrent && b.isCurrent) return 1;
@@ -76156,17 +77617,22 @@ function buildSchoolAlmanac(school, state) {
 			sim.tier;
 			continue;
 		}
-		if (y === state.year) retrospect.push({
-			year: y,
-			divisionLabel: currentDiv.shortName,
-			tier: baseTier,
-			rank: null,
-			enredo: school.preparation.enredo?.title ?? "Enredo a definir",
-			carnavalesco: currentCarn?.name ?? findCarnForYear(y),
-			status: "maintained",
-			note: swapNote ? `${swapNote} · Temporada em andamento` : "Temporada em andamento (retrospecto iniciado em 2027)",
-			source: "simulated"
-		});
+		if (y === state.year) {
+			const activeComposers = formatWikiComposers(school.preparation.samba?.composers);
+			retrospect.push({
+				year: y,
+				divisionLabel: currentDiv.shortName,
+				shortDivisionLabel: formatWikiDivisionLabel(currentDiv.shortName),
+				tier: baseTier,
+				rank: null,
+				enredo: school.preparation.enredo?.title ?? "Enredo a definir",
+				sambaComposers: activeComposers,
+				carnavalesco: currentCarn?.name ?? findCarnForYear(y),
+				status: "maintained",
+				note: swapNote ? `${swapNote} · Temporada em andamento` : "Temporada em andamento",
+				source: "simulated"
+			});
+		}
 	}
 	retrospect.sort((a, b) => b.year - a.year);
 	const titles = retrospect.filter((r) => r.rank === 1).map((r) => ({
@@ -76901,7 +78367,7 @@ function SchoolAlmanacView({ state, school, onBack }) {
 	const [retroFilter, setRetroFilter] = import_react.useState("all");
 	const [decadeFilter, setDecadeFilter] = import_react.useState("all");
 	const [retroQuery, setRetroQuery] = import_react.useState("");
-	const [sortAsc, setSortAsc] = import_react.useState(false);
+	const [sortAsc, setSortAsc] = import_react.useState(true);
 	const [expandedChronicles, setExpandedChronicles] = import_react.useState({});
 	const toggleChronicle = (id, defaultOpen) => {
 		setExpandedChronicles((prev) => ({
@@ -76924,7 +78390,7 @@ function SchoolAlmanacView({ state, school, onBack }) {
 	}, [almanac.retrospect]);
 	const filteredRetrospect = import_react.useMemo(() => {
 		const q = retroQuery.trim().toLowerCase();
-		const list = almanac.retrospect.filter((r) => {
+		return [...almanac.retrospect.filter((r) => {
 			if (decadeFilter !== "all") {
 				const d = Number(decadeFilter);
 				if (r.year < d || r.year > d + 9) return false;
@@ -76933,10 +78399,9 @@ function SchoolAlmanacView({ state, school, onBack }) {
 			if (retroFilter === "podium" && !(r.rank !== null && (r.rank <= 5 || r.status === "champion" || r.status === "runner_up"))) return false;
 			if (retroFilter === "moves" && !(r.status === "promoted" || r.status === "relegated" || r.status === "champion" && r.tier > 1)) return false;
 			if (retroFilter === "simulated" && r.source !== "simulated") return false;
-			if (q) return String(r.year).includes(q) || r.enredo.toLowerCase().includes(q) || r.divisionLabel.toLowerCase().includes(q) || (r.carnavalesco?.toLowerCase().includes(q) ?? false) || (r.note?.toLowerCase().includes(q) ?? false);
+			if (q) return String(r.year).includes(q) || r.enredo.toLowerCase().includes(q) || (r.sambaComposers?.toLowerCase().includes(q) ?? false) || r.divisionLabel.toLowerCase().includes(q) || (r.shortDivisionLabel?.toLowerCase().includes(q) ?? false) || (r.carnavalesco?.toLowerCase().includes(q) ?? false) || (r.note?.toLowerCase().includes(q) ?? false);
 			return true;
-		});
-		return sortAsc ? [...list].sort((a, b) => a.year - b.year) : list;
+		})].sort((a, b) => sortAsc ? a.year - b.year : b.year - a.year);
 	}, [
 		almanac.retrospect,
 		decadeFilter,
@@ -76947,7 +78412,7 @@ function SchoolAlmanacView({ state, school, onBack }) {
 	const mainTitles = almanac.titles.filter((t) => t.isMainTier);
 	const accessTitles = almanac.titles.filter((t) => !t.isMainTier);
 	const renderStatusText = (row) => {
-		if (row.note === "Temporada em andamento") return /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+		if (row.note?.includes("Temporada em andamento")) return /* @__PURE__ */ import_jsx_runtime.jsx("span", {
 			className: "text-[#D4AF37]",
 			children: "Em disputa"
 		});
@@ -76960,7 +78425,7 @@ function SchoolAlmanacView({ state, school, onBack }) {
 			children: "Pioneiro"
 		});
 		if (row.status === "champion") return /* @__PURE__ */ import_jsx_runtime.jsx("span", {
-			className: "font-semibold text-[#F2D675]",
+			className: "font-bold text-[#F2D675]",
 			children: row.tier === 1 ? "Campeã" : "Campeã · Acesso"
 		});
 		if (row.status === "promoted") return /* @__PURE__ */ import_jsx_runtime.jsx("span", {
@@ -76972,16 +78437,38 @@ function SchoolAlmanacView({ state, school, onBack }) {
 			children: "Rebaixada"
 		});
 		if (row.status === "runner_up") return /* @__PURE__ */ import_jsx_runtime.jsx("span", {
-			className: "font-medium text-sky-300",
+			className: "italic text-sky-300",
 			children: "Vice-campeã"
 		});
 		if (row.status === "top5") return /* @__PURE__ */ import_jsx_runtime.jsx("span", {
 			className: "text-[#C6CBD6]",
-			children: "Campeãs / Top 5"
+			children: "Campeãs"
 		});
 		return /* @__PURE__ */ import_jsx_runtime.jsx("span", {
-			className: "text-[#7B849B]",
+			className: "text-[#8E96AA]",
 			children: "Mantida"
+		});
+	};
+	const renderWikiPlacement = (row) => {
+		if (row.note?.includes("Temporada em andamento") && row.rank === null) return /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+			className: "text-[#D4AF37]",
+			children: "Em disputa"
+		});
+		if (row.rank === null) return /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+			className: "text-[#667085]",
+			children: "—"
+		});
+		if (row.rank === 1) return /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+			className: "font-bold text-[#F2D675]",
+			children: "Campeã"
+		});
+		if (row.rank === 2) return /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+			className: "italic text-sky-300",
+			children: "Vice-campeã"
+		});
+		return /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+			className: row.status === "relegated" ? "font-medium text-red-400" : "text-[#E7E9F0]",
+			children: [row.rank, "º lugar"]
 		});
 	};
 	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -77936,7 +79423,7 @@ function SchoolAlmanacView({ state, school, onBack }) {
 						].map((f) => /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 							type: "button",
 							onClick: () => setRetroFilter(f.id),
-							className: `rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${retroFilter === f.id ? "border-[#D4AF37] bg-[#D4AF37]/12 text-[#F2D675]" : "border-[#252B3B] bg-[#0B0E14] text-[#98A0B3] hover:text-[#F1EFEA]"}`,
+							className: `rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${retroFilter === f.id ? "border-[#D4AF37] bg-[#D4AF37]/12 text-[#F2D675]" : "border-[#252B3B] bg-[#0B0E14] text-[#98A0B3] hover:text-[#F1EFEA]"}`,
 							children: f.label
 						}, f.id))
 					}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -77958,139 +79445,201 @@ function SchoolAlmanacView({ state, school, onBack }) {
 							/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 								type: "button",
 								onClick: () => setSortAsc((prev) => !prev),
-								className: "inline-flex items-center gap-1.5 rounded-lg border border-[#252B3B] bg-[#0B0E14] px-2.5 py-1.5 text-xs text-[#C6CBD6] hover:text-white cursor-pointer",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsx(ArrowUpDown, { className: "h-3.5 w-3.5" }), sortAsc ? "Mais antigos" : "Mais recentes"]
+								className: "inline-flex items-center gap-1.5 rounded-lg border border-[#252B3B] bg-[#0B0E14] px-2.5 py-1.5 text-xs text-[#C6CBD6] hover:text-white whitespace-nowrap shrink-0 cursor-pointer",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx(ArrowUpDown, { className: "h-3.5 w-3.5" }), sortAsc ? "Cronológica (antigo → recente)" : "Recente → antigo"]
 							}),
 							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "relative w-full sm:w-56",
+								className: "relative w-full sm:w-64",
 								children: [/* @__PURE__ */ import_jsx_runtime.jsx(Search, { className: "pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#737B8F]" }), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
 									type: "text",
 									value: retroQuery,
 									onChange: (e) => setRetroQuery(e.target.value),
-									placeholder: "Ano, enredo, carnavalesco...",
+									placeholder: "Ano, enredo, compositor, carnavalesco...",
 									className: "w-full rounded-lg border border-[#252B3B] bg-[#0B0E14] py-1.5 pl-8 pr-3 text-xs text-[#F1EFEA] placeholder:text-[#737B8F] focus:border-[#D4AF37] focus:outline-none"
 								})]
 							})
 						]
 					})]
-				}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-					className: "overflow-hidden rounded-xl border border-[#252B3B] bg-[#11141C]",
-					children: /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-						className: "max-h-[620px] overflow-auto",
+				}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "overflow-hidden rounded-xl border border-[#2A3142] bg-[#11141C]",
+					children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+						className: "max-h-[680px] overflow-auto",
 						children: /* @__PURE__ */ import_jsx_runtime.jsxs("table", {
-							className: "w-full text-left text-xs",
+							className: "w-full border-collapse text-center text-xs",
 							children: [/* @__PURE__ */ import_jsx_runtime.jsx("thead", {
-								className: "sticky top-0 z-10 bg-[#151924] text-[#98A0B3]",
-								children: /* @__PURE__ */ import_jsx_runtime.jsxs("tr", {
-									className: "border-b border-[#252B3B]",
-									children: [
-										/* @__PURE__ */ import_jsx_runtime.jsx("th", {
-											className: "px-4 py-3 font-medium",
-											children: "Ano"
-										}),
-										/* @__PURE__ */ import_jsx_runtime.jsx("th", {
-											className: "px-3 py-3 font-medium",
-											children: "Grupo / Divisão"
-										}),
-										/* @__PURE__ */ import_jsx_runtime.jsx("th", {
-											className: "px-3 py-3 text-center font-medium",
-											children: "Colocação"
-										}),
-										/* @__PURE__ */ import_jsx_runtime.jsx("th", {
-											className: "px-3 py-3 font-medium",
-											children: "Enredo"
-										}),
-										/* @__PURE__ */ import_jsx_runtime.jsx("th", {
-											className: "px-3 py-3 font-medium",
-											children: "Carnavalesco(a)"
-										}),
-										/* @__PURE__ */ import_jsx_runtime.jsx("th", {
-											className: "px-3 py-3 text-right font-medium",
-											children: "Nota"
-										}),
-										/* @__PURE__ */ import_jsx_runtime.jsx("th", {
-											className: "px-4 py-3 text-right font-medium",
-											children: "Situação"
-										})
-									]
-								})
-							}), /* @__PURE__ */ import_jsx_runtime.jsx("tbody", {
-								className: "divide-y divide-white/6",
-								children: filteredRetrospect.length === 0 ? /* @__PURE__ */ import_jsx_runtime.jsx("tr", { children: /* @__PURE__ */ import_jsx_runtime.jsx("td", {
-									colSpan: 7,
-									className: "px-4 py-12 text-center text-[#98A0B3]",
+								className: "sticky top-0 z-10 bg-[#181D2B] text-[#D8DCE6]",
+								children: /* @__PURE__ */ import_jsx_runtime.jsxs("tr", { children: [
+									/* @__PURE__ */ import_jsx_runtime.jsx("th", {
+										className: "min-w-[66px] border border-[#2A3142] px-3 py-2.5 font-semibold whitespace-nowrap",
+										children: "Ano"
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx("th", {
+										className: "min-w-[104px] border border-[#2A3142] px-3 py-2.5 font-semibold whitespace-nowrap",
+										children: "Colocação"
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx("th", {
+										className: "min-w-[104px] border border-[#2A3142] px-3 py-2.5 font-semibold whitespace-nowrap",
+										children: "Divisão"
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx("th", {
+										className: "min-w-[290px] border border-[#2A3142] px-4 py-2.5 font-semibold",
+										children: "Enredo"
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx("th", {
+										className: "min-w-[165px] border border-[#2A3142] px-3 py-2.5 font-semibold whitespace-nowrap",
+										children: "Carnavalesco"
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx("th", {
+										className: "min-w-[78px] border border-[#2A3142] px-2.5 py-2.5 font-semibold whitespace-nowrap",
+										children: "Nota"
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx("th", {
+										className: "min-w-[108px] border border-[#2A3142] px-3 py-2.5 font-semibold whitespace-nowrap",
+										children: "Situação"
+									})
+								] })
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("tbody", { children: filteredRetrospect.length === 0 ? /* @__PURE__ */ import_jsx_runtime.jsx("tr", { children: /* @__PURE__ */ import_jsx_runtime.jsxs("td", {
+								colSpan: 7,
+								className: "border border-white/[0.08] px-4 py-12 text-center",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+									className: "text-xs text-[#98A0B3]",
 									children: "Nenhum Carnaval encontrado para os filtros selecionados."
-								}) }) : filteredRetrospect.map((row) => /* @__PURE__ */ import_jsx_runtime.jsxs("tr", {
-									className: row.rank === 1 ? "bg-[#D4AF37]/[0.07]" : row.status === "relegated" ? "bg-red-500/[0.04]" : "hover:bg-white/[0.02]",
+								}), (retroFilter !== "all" || decadeFilter !== "all" || retroQuery.trim() !== "") && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+									type: "button",
+									onClick: () => {
+										setRetroFilter("all");
+										setDecadeFilter("all");
+										setRetroQuery("");
+									},
+									className: "mt-3 rounded-md border border-[#252B3B] bg-[#0B0E14] px-3 py-1.5 text-xs font-medium text-[#F2D675] hover:border-[#D4AF37] cursor-pointer",
+									children: "Limpar filtros"
+								})]
+							}) }) : filteredRetrospect.map((row) => {
+								const isChampion = row.rank === 1;
+								const isRunnerUp = row.rank === 2;
+								const isRelegated = row.status === "relegated";
+								const isCancelled = row.status === "cancelled";
+								const divShort = row.shortDivisionLabel ?? formatWikiDivisionLabel(row.divisionLabel);
+								const cleanedNote = row.note && row.note !== "Temporada em andamento" ? row.note.replace(/\s*·\s*Temporada em andamento$/i, "").trim() : "";
+								const rowBgClass = isChampion ? "bg-[#D4AF37]/[0.11] hover:bg-[#D4AF37]/[0.15]" : isRunnerUp ? "bg-[#38BDF8]/[0.06] hover:bg-[#38BDF8]/[0.10]" : isRelegated ? "bg-red-500/[0.06] hover:bg-red-500/[0.10]" : "odd:bg-[#11141C] even:bg-[#151A26] hover:bg-white/[0.04]";
+								const rowEmphasisClass = isChampion ? "font-semibold" : isRunnerUp ? "italic" : "";
+								if (isCancelled) return /* @__PURE__ */ import_jsx_runtime.jsxs("tr", {
+									className: "bg-[#141824] text-[#98A0B3]",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx("td", {
+										className: "border border-white/[0.08] px-3 py-3 font-mono font-bold tabular-nums text-[#E7E9F0] whitespace-nowrap",
+										children: row.year
+									}), /* @__PURE__ */ import_jsx_runtime.jsx("td", {
+										colSpan: 6,
+										className: "border border-white/[0.08] px-4 py-3 text-center italic text-[#98A0B3]",
+										children: row.note || row.enredo || "Não houve desfile oficial."
+									})]
+								}, `ret-${row.year}`);
+								return /* @__PURE__ */ import_jsx_runtime.jsxs("tr", {
+									className: `${rowBgClass} ${rowEmphasisClass} transition-colors`,
 									children: [
-										/* @__PURE__ */ import_jsx_runtime.jsxs("td", {
-											className: "px-4 py-2.5 font-mono font-semibold tabular-nums text-[#F1EFEA] whitespace-nowrap",
-											children: [row.year, row.source === "simulated" && /* @__PURE__ */ import_jsx_runtime.jsx("span", {
-												title: "Temporada simulada no seu save",
-												className: "ml-1 text-[10px] font-sans text-emerald-400",
-												children: "· Sim"
-											})]
+										/* @__PURE__ */ import_jsx_runtime.jsx("td", {
+											className: "border border-white/[0.08] px-3 py-3 align-middle font-mono font-bold tabular-nums text-[#F3F4F8] whitespace-nowrap",
+											children: row.year
 										}),
 										/* @__PURE__ */ import_jsx_runtime.jsx("td", {
-											className: "px-3 py-2.5 text-[#C6CBD6] whitespace-nowrap",
-											children: row.divisionLabel
+											className: "border border-white/[0.08] px-3 py-3 align-middle whitespace-nowrap",
+											children: renderWikiPlacement(row)
 										}),
 										/* @__PURE__ */ import_jsx_runtime.jsx("td", {
-											className: "px-3 py-2.5 text-center font-mono tabular-nums whitespace-nowrap",
-											children: row.rank !== null ? /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-												className: row.rank === 1 ? "font-bold text-[#F2D675]" : row.rank === 2 ? "font-semibold text-sky-300" : row.status === "relegated" ? "font-semibold text-red-400" : "text-[#F1EFEA]",
-												children: [
-													row.rank,
-													"º",
-													row.totalSchools ? /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-														className: "text-[10px] text-[#667085]",
-														children: ["/", row.totalSchools]
-													}) : null
-												]
-											}) : /* @__PURE__ */ import_jsx_runtime.jsx("span", {
-												className: "text-[#667085]",
-												children: "—"
-											})
+											className: `border border-white/[0.08] px-3 py-3 align-middle whitespace-nowrap ${isChampion ? "font-bold text-[#F7F5F0]" : isRunnerUp ? "italic text-[#D8E6F5]" : "text-[#C6CBD6]"}`,
+											title: row.divisionLabel,
+											children: divShort
 										}),
 										/* @__PURE__ */ import_jsx_runtime.jsxs("td", {
-											className: "max-w-[300px] px-3 py-2.5",
-											children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-												className: "truncate font-medium text-[#F1EFEA]",
-												title: row.enredo,
-												children: row.enredo
-											}), row.note && row.note !== "Temporada em andamento" && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-												className: "truncate text-[10px] text-[#7B849B]",
-												title: row.note,
-												children: row.note
-											})]
+											className: "border border-white/[0.08] px-4 py-3 align-middle leading-snug",
+											children: [
+												/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+													className: `text-[13px] leading-snug ${isChampion ? "font-bold text-[#F5D97E]" : isRunnerUp ? "italic text-[#93C5FD]" : row.enredo === "Enredo a definir" ? "italic text-[#7B849B]" : "font-medium text-[#9CC7FF]"}`,
+													children: row.enredo
+												}),
+												row.sambaComposers && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+													className: `mt-1 text-[11px] leading-snug ${isChampion ? "font-semibold text-[#E8E2CF]" : isRunnerUp ? "italic text-[#B5C4D8]" : "text-[#A6AEBF]"}`,
+													children: [
+														/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+															className: isChampion ? "font-bold text-[#F3E9CA]" : "text-[#8C95A9]",
+															children: "Compositores:"
+														}),
+														" ",
+														row.sambaComposers
+													]
+												}),
+												cleanedNote && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+													className: "mt-1 text-[10px] italic text-[#7B849B]",
+													children: cleanedNote
+												})
+											]
 										}),
 										/* @__PURE__ */ import_jsx_runtime.jsx("td", {
-											className: "max-w-[180px] truncate px-3 py-2.5 text-[#98A0B3]",
+											className: `border border-white/[0.08] px-3 py-3 align-middle leading-snug ${isChampion ? "font-bold text-[#F5D97E]" : isRunnerUp ? "italic text-[#B7D5FA]" : "text-[#CBD1DE]"}`,
 											children: row.carnavalesco ?? "—"
 										}),
 										/* @__PURE__ */ import_jsx_runtime.jsx("td", {
-											className: "px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap text-[#C6CBD6]",
-											children: row.scoreTenths !== void 0 ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [formatTenths(row.scoreTenths), row.penaltyTenths && row.penaltyTenths < 0 ? /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-												className: "ml-1 text-[10px] text-red-400",
-												children: [
-													"(",
-													formatTenths(row.penaltyTenths),
-													")"
-												]
-											}) : null] }) : /* @__PURE__ */ import_jsx_runtime.jsx("span", {
-												className: "text-[#475066]",
+											className: "border border-white/[0.08] px-2.5 py-3 align-middle font-mono tabular-nums whitespace-nowrap",
+											children: row.scoreTenths !== void 0 ? /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex flex-col items-center leading-tight",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+													className: isChampion ? "font-bold text-[#F2D675]" : isRunnerUp ? "italic text-sky-300" : "text-[#D8DCE6]",
+													children: formatTenths(row.scoreTenths)
+												}), row.penaltyTenths && row.penaltyTenths < 0 ? /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+													className: "mt-0.5 text-[10px] font-normal text-red-400",
+													children: formatTenths(row.penaltyTenths)
+												}) : null]
+											}) : /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+												className: "text-[#566078]",
 												children: "—"
 											})
 										}),
 										/* @__PURE__ */ import_jsx_runtime.jsx("td", {
-											className: "px-4 py-2.5 text-right whitespace-nowrap",
+											className: "border border-white/[0.08] px-3 py-3 align-middle whitespace-nowrap text-[11px]",
 											children: renderStatusText(row)
 										})
 									]
-								}, `ret-${row.year}`))
-							})]
+								}, `ret-${row.year}`);
+							}) })]
 						})
-					})
+					}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "flex flex-wrap items-center justify-between gap-2 border-t border-[#2A3142] bg-[#141824] px-4 py-2.5 text-[11px] text-[#8E96AA]",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "flex flex-wrap items-center gap-x-2 gap-y-1",
+							children: [
+								/* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("strong", {
+									className: "font-semibold text-[#F2D675]",
+									children: "Negrito"
+								}), ": Campeã"] }),
+								/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+									"aria-hidden": "true",
+									children: "·"
+								}),
+								/* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("em", {
+									className: "italic text-sky-300",
+									children: "Itálico"
+								}), ": Vice-campeã"] }),
+								/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+									"aria-hidden": "true",
+									children: "·"
+								}),
+								/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+									className: "text-red-400",
+									children: "Realce vermelho"
+								}),
+								": Rebaixada"
+							]
+						}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "font-mono tabular-nums text-[#98A0B3]",
+							children: [
+								filteredRetrospect.length,
+								" de ",
+								almanac.retrospect.length,
+								" ",
+								almanac.retrospect.length === 1 ? "carnaval" : "carnavais"
+							]
+						})]
+					})]
 				})]
 			}),
 			tab === "presidents" && /* @__PURE__ */ import_jsx_runtime.jsxs("section", {
@@ -78541,6 +80090,14 @@ function FinanceAndInfraPanel({ state, school, division, canManage, onUpgradeInf
 									})
 								]
 							}),
+							patron.relegatedGraceSeasonYear && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200",
+								children: [
+									"Temporada de carência (",
+									patron.relegatedGraceSeasonYear,
+									"): na 3ª divisão ou inferior, o patrono permanece por 1 temporada para tentar o acesso; se a escola não subir, o vínculo se encerra automaticamente."
+								]
+							}),
 							/* @__PURE__ */ import_jsx_runtime.jsx("div", {
 								className: "text-[11px] text-[#7B849B]",
 								children: patron.bio
@@ -78551,9 +80108,11 @@ function FinanceAndInfraPanel({ state, school, division, canManage, onUpgradeInf
 						children: [
 							"A ",
 							school.shortName,
-							" atua de forma independente. Convites de patronos (100% IA, fortunas entre R$ 100M e R$ 200M) chegam após as apurações nos meses de ",
+							" atua de forma independente. Convites de patronos (100% IA, exclusivos por escola e focados apenas na ",
+							/* @__PURE__ */ import_jsx_runtime.jsx("strong", { children: "1ª e 2ª divisões" }),
+							") chegam após as apurações nos meses de ",
 							/* @__PURE__ */ import_jsx_runtime.jsx("strong", { children: "Abril e Maio" }),
-							" conforme a reputação da escola."
+							"."
 						]
 					})]
 				})]
@@ -79069,7 +80628,7 @@ function MeterBar({ label, value, tone = "gold" }) {
 		})]
 	});
 }
-function SchoolBoardPanel({ state, schoolId, readOnly = false, onBoardAction, onCouncilOppositionAction }) {
+function SchoolBoardPanel({ state, schoolId, readOnly = false, onBoardAction, onCouncilOppositionAction, onSendCounselorSuggestion }) {
 	const school = state.schools[schoolId];
 	const division = school ? state.divisions[school.divisionId] : void 0;
 	const board = import_react.useMemo(() => {
@@ -79153,6 +80712,15 @@ function SchoolBoardPanel({ state, schoolId, readOnly = false, onBoardAction, on
 		const res = onCouncilOppositionAction(school.id, action);
 		setFeedback({
 			ok: res.ok,
+			text: res.message
+		});
+	};
+	const suggestionAvail = isCouncilOppositionHere && formerSeat?.isPlayer ? getCounselorSuggestionAvailability(state, school.id) : null;
+	const triggerCounselorSuggestion = (suggestionType) => {
+		if (!onSendCounselorSuggestion) return;
+		const res = onSendCounselorSuggestion(school.id, suggestionType);
+		setFeedback({
+			ok: res.ok && res.accepted,
 			text: res.message
 		});
 	};
@@ -79619,6 +81187,101 @@ function SchoolBoardPanel({ state, schoolId, readOnly = false, onBoardAction, on
 														})]
 													}, item.action))
 												})]
+											}),
+											isCouncilOppositionHere && formerSeat.isPlayer && suggestionAvail && onSendCounselorSuggestion && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "border-t border-white/[0.06] pt-3 space-y-2",
+												children: [
+													/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "flex items-center justify-between gap-2 text-[11px]",
+														children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+															className: "font-semibold text-sky-300",
+															children: [
+																"Sugestões Formais ao Presidente IA (",
+																school.presidentName,
+																")"
+															]
+														}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+															className: "font-mono tabular-nums text-[#98A0B3]",
+															children: [
+																suggestionAvail.remaining,
+																"/",
+																2,
+																" em",
+																" ",
+																state.year
+															]
+														})]
+													}),
+													/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+														className: "text-[11px] text-[#8A93A8]",
+														children: "Como conselheiro, você não executa funções presidenciais diretamente; pode enviar recomendações formais para o Presidente IA avaliar e decidir acatar."
+													}),
+													/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+														className: "space-y-1.5",
+														children: [
+															"reinforce_segment",
+															"boost_barracao",
+															"financial_discipline",
+															"league_posture"
+														].map((type) => {
+															const meta = COUNSELOR_SUGGESTION_META[type];
+															const alreadyUsed = suggestionAvail.usedTypesThisYear.includes(type);
+															const enabled = suggestionAvail.canSuggest && !alreadyUsed;
+															return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																className: "flex flex-col gap-1.5 rounded-md border border-[#222836] bg-[#11141C] px-3 py-2 sm:flex-row sm:items-center sm:justify-between",
+																children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																	className: "min-w-0",
+																	children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																		className: "text-xs font-medium text-[#F1EFEA]",
+																		children: [
+																			meta.label,
+																			" ",
+																			/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																				className: "text-[10px] font-normal text-sky-300",
+																				children: ["· ", meta.area]
+																			})
+																		]
+																	}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																		className: "text-[11px] text-[#8A93A8]",
+																		children: meta.shortDesc
+																	})]
+																}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																	type: "button",
+																	disabled: !enabled,
+																	onClick: () => triggerCounselorSuggestion(type),
+																	className: "shrink-0 rounded-md border border-sky-400/45 bg-sky-500/15 px-3 py-1.5 text-[11px] font-semibold text-sky-200 transition-colors hover:bg-sky-500/25 disabled:opacity-40 whitespace-nowrap cursor-pointer disabled:cursor-default",
+																	children: alreadyUsed ? "Enviada" : "Enviar Sugestão"
+																})]
+															}, type);
+														})
+													}),
+													suggestionAvail.recentSuggestions.length > 0 && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "space-y-1 pt-1",
+														children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+															className: "text-[10px] font-semibold uppercase tracking-wide text-[#7B849B]",
+															children: "Respostas da Presidência (IA)"
+														}), suggestionAvail.recentSuggestions.slice(0, 3).map((rec) => /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+															className: "rounded border border-white/[0.06] bg-[#11141C] px-2.5 py-1.5 text-[11px]",
+															children: [
+																/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																	className: rec.accepted ? "font-semibold text-emerald-400" : "font-semibold text-amber-300",
+																	children: [
+																		"[",
+																		rec.year,
+																		" · ",
+																		rec.accepted ? "Acatada" : "Recusada",
+																		"]"
+																	]
+																}),
+																" ",
+																/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																	className: "text-[#C6CBD6]",
+																	children: rec.aiResponse
+																})
+															]
+														}, rec.id))]
+													})
+												]
 											})
 										]
 									});
@@ -80211,7 +81874,7 @@ function SchoolQuadraPanel({ state, schoolId, readOnly = false, onUpgradeInfra, 
 * @license
 * SPDX-License-Identifier: Apache-2.0
 */
-function SchoolDashboard({ state, schoolId, onChooseEnredo, onChooseSamba, onDelegateSambaToDirector, onRerollSamba, onRotateEnredoPool, onInvestBarracao, onRunEnsaio, onGoToMarket, onInspectSchool, onFastForwardToParade, onSwitchManagedSchool, onResolveElection, onResolveImpeachment, onOpenSchoolSelect, onAcceptCarnavalescoOffer, onRespondCarnavalescoRenewal, onPayCaixinha, onGoToLeagueFund, onGoToRegulation, onGoToParadeOrder, onGoToYoutubeRanking, onUpgradeInfra, onRespondSponsorProposal, onTakeLoan, onPayoffLoan, onRespondPatronInvite, onBreakPatronTies, onUpdateBarracaoPlan, onInspectCarnavalesco, onBoardAction, onCouncilOppositionAction, onResolveCouncilElection }) {
+function SchoolDashboard({ state, schoolId, onChooseEnredo, onChooseSamba, onDelegateSambaToDirector, onRerollSamba, onRotateEnredoPool, onInvestBarracao, onRunEnsaio, onGoToMarket, onInspectSchool, onFastForwardToParade, onSwitchManagedSchool, onResolveElection, onResolveImpeachment, onOpenSchoolSelect, onAcceptCarnavalescoOffer, onRespondCarnavalescoRenewal, onPayCaixinha, onGoToLeagueFund, onGoToRegulation, onGoToParadeOrder, onGoToYoutubeRanking, onUpgradeInfra, onRespondSponsorProposal, onTakeLoan, onPayoffLoan, onRespondPatronInvite, onBreakPatronTies, onUpdateBarracaoPlan, onInspectCarnavalesco, onBoardAction, onCouncilOppositionAction, onSendCounselorSuggestion, onResolveCouncilElection }) {
 	const school = state.schools[schoolId];
 	const division = state.divisions[school.divisionId];
 	const league = state.leagues[division.leagueId];
@@ -80708,48 +82371,74 @@ function SchoolDashboard({ state, schoolId, onChooseEnredo, onChooseSamba, onDel
 							})]
 						})]
 					}),
-					isCouncilOpposition && presidency?.councilElectionPending && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: "flex flex-col gap-3 bg-amber-500/[0.08] px-5 py-3.5 lg:flex-row lg:items-center lg:justify-between",
-						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-							className: "flex items-start gap-2.5",
-							children: [/* @__PURE__ */ import_jsx_runtime.jsx(Vote, { className: "mt-0.5 h-4 w-4 shrink-0 text-amber-300" }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [
-								/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-									className: "font-semibold text-amber-200",
-									children: [
-										"Eleição do Conselho Deliberativo (",
-										state.year,
-										") — Condição de Permanência:"
-									]
-								}),
-								" ",
-								/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-									className: "text-[#E6E3DC]",
-									children: [
-										"Seu assento automático expira nesta eleição. Se não concorrer ou não for eleito(a) ao Conselho, você perde a cadeira automaticamente · Chance estimada:",
-										" ",
-										/* @__PURE__ */ import_jsx_runtime.jsxs("strong", {
-											className: "font-mono tabular-nums text-[#F2D675]",
-											children: [formerSeat?.councilReelectionOddsPct ?? 55, "%"]
-										}),
-										"."
-									]
-								})
-							] })]
-						}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-							className: "flex flex-wrap items-center gap-2 shrink-0",
-							children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-								type: "button",
-								onClick: () => onResolveCouncilElection?.(true),
-								className: "rounded-md bg-[#D4AF37] px-3 py-1.5 text-[11px] font-semibold text-[#090B10] hover:bg-[#E4C252] whitespace-nowrap cursor-pointer",
-								children: "Candidatar-se ao Conselho"
-							}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-								type: "button",
-								onClick: () => onResolveCouncilElection?.(false),
-								className: "rounded-md border border-amber-400/40 bg-[#10131B] px-3 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-[#1B2030] whitespace-nowrap cursor-pointer",
-								children: "Não Concorrer (Perder Assento)"
+					isCouncilOpposition && presidency?.councilElectionPending && (() => {
+						const comebackOddsPct = computePlayerPresidentialComebackOdds(state, school);
+						return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "flex flex-col gap-3 bg-amber-500/[0.08] px-5 py-3.5 lg:flex-row lg:items-center lg:justify-between",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "flex items-start gap-2.5",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx(Vote, { className: "mt-0.5 h-4 w-4 shrink-0 text-amber-300" }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [
+									/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+										className: "font-semibold text-amber-200",
+										children: [
+											"Eleição Geral na ",
+											school.shortName,
+											" (",
+											state.year,
+											") — Presidência & Conselho:"
+										]
+									}),
+									" ",
+									/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+										className: "text-[#E6E3DC]",
+										children: [
+											"Você pode lançar chapa contra ",
+											/* @__PURE__ */ import_jsx_runtime.jsx("strong", { children: presidentName }),
+											" para tentar voltar à Presidência (chance estimada:",
+											" ",
+											/* @__PURE__ */ import_jsx_runtime.jsxs("strong", {
+												className: "font-mono tabular-nums text-emerald-300",
+												children: [comebackOddsPct, "%"]
+											}),
+											"), concorrer à cadeira no Conselho Deliberativo (chance:",
+											" ",
+											/* @__PURE__ */ import_jsx_runtime.jsxs("strong", {
+												className: "font-mono tabular-nums text-[#F2D675]",
+												children: [formerSeat?.councilReelectionOddsPct ?? 55, "%"]
+											}),
+											") ou encerrar o ciclo na escola."
+										]
+									})
+								] })]
+							}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "flex flex-wrap items-center gap-2 shrink-0",
+								children: [
+									/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+										type: "button",
+										onClick: () => onResolveCouncilElection?.("run_president"),
+										className: "rounded-md bg-emerald-500 px-3 py-1.5 text-[11px] font-semibold text-[#090B10] hover:bg-emerald-400 whitespace-nowrap cursor-pointer",
+										children: [
+											"Concorrer à Presidência (",
+											comebackOddsPct,
+											"%)"
+										]
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+										type: "button",
+										onClick: () => onResolveCouncilElection?.("run_council"),
+										className: "rounded-md bg-[#D4AF37] px-3 py-1.5 text-[11px] font-semibold text-[#090B10] hover:bg-[#E4C252] whitespace-nowrap cursor-pointer",
+										children: "Candidatar-se ao Conselho"
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+										type: "button",
+										onClick: () => onResolveCouncilElection?.("leave"),
+										className: "rounded-md border border-amber-400/40 bg-[#10131B] px-3 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-[#1B2030] whitespace-nowrap cursor-pointer",
+										children: "Não Concorrer (Sair)"
+									})
+								]
 							})]
-						})]
-					}),
+						});
+					})(),
 					isCouncilOpposition && !presidency?.councilElectionPending && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 						className: "flex flex-col gap-3 bg-[#D4AF37]/[0.06] px-5 py-3.5 lg:flex-row lg:items-center lg:justify-between",
 						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -80760,9 +82449,9 @@ function SchoolDashboard({ state, schoolId, onChooseEnredo, onChooseSamba, onDel
 									/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
 										className: "font-semibold text-[#F2D675]",
 										children: [
-											presidency?.councilSeatStatus === "elected_councilor" ? "Conselheiro Efetivo no Conselho Deliberativo" : "Oposição Institucional no Conselho Deliberativo",
+											presidency?.councilSeatStatus === "elected_councilor" ? "Conselheiro Efetivo no Conselho Deliberativo" : "Conselheiro em Oposição Institucional",
 											" ",
-											"(até Eleição",
+											"(próxima eleição em",
 											" ",
 											/* @__PURE__ */ import_jsx_runtime.jsx("span", {
 												className: "font-mono tabular-nums",
@@ -80772,16 +82461,13 @@ function SchoolDashboard({ state, schoolId, onChooseEnredo, onChooseSamba, onDel
 										]
 									}),
 									" ",
-									"Presidência atual com ",
+									"Somente o Presidente IA (",
 									/* @__PURE__ */ import_jsx_runtime.jsx("strong", { children: presidentName }),
-									". Você mantém voz e voto na fiscalização (",
+									") executa contratações, enredo, barracão e finanças. Você atua no Conselho (",
 									councilOppositionActionsLeft,
 									"/",
 									2,
-									" ",
-									"ações em ",
-									state.year,
-									") e pode assumir outra escola quando quiser."
+									" votos/fiscalizações), envia sugestões formais ao Presidente IA e poderá concorrer de volta à Presidência na próxima eleição."
 								]
 							})]
 						}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -80790,7 +82476,7 @@ function SchoolDashboard({ state, schoolId, onChooseEnredo, onChooseSamba, onDel
 								type: "button",
 								onClick: () => setSubTab("diretoria"),
 								className: "rounded-md bg-[#D4AF37] px-3 py-1.5 text-[11px] font-semibold text-[#090B10] hover:bg-[#E4C252] whitespace-nowrap cursor-pointer",
-								children: "Atuar no Conselho"
+								children: "Conselho & Sugestões"
 							}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 								type: "button",
 								onClick: () => onOpenSchoolSelect?.(),
@@ -81154,7 +82840,8 @@ function SchoolDashboard({ state, schoolId, onChooseEnredo, onChooseSamba, onDel
 				schoolId: school.id,
 				readOnly: isCarnavalesco || isLocked,
 				onBoardAction: isCouncilOpposition ? void 0 : onBoardAction,
-				onCouncilOppositionAction
+				onCouncilOppositionAction,
+				onSendCounselorSuggestion
 			}),
 			subTab === "overview" && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 				className: "grid grid-cols-1 gap-6 lg:grid-cols-3",
@@ -83991,15 +85678,26 @@ function SchoolsDirectoryView({ state, initialSchoolId, onInspectCarnavalesco })
 														className: "flex justify-between gap-2 border-t border-white/6 pt-1.5",
 														children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
 															className: "text-[#98A0B3]",
-															children: "Mandato"
-														}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-															className: "font-mono tabular-nums text-[#C6CBD6]",
-															children: [
-																selectedSchool.presidentTermStartYear ?? state.year,
-																"–",
-																selectedSchool.presidentTermEndYear ?? state.year + 2
-															]
-														})]
+															children: "Gestão / Mandato"
+														}), (() => {
+															const presSpan = getCurrentPresidentFullSpan(selectedSchool, state.year);
+															return /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																className: "font-mono tabular-nums text-[#C6CBD6] text-right",
+																children: [
+																	presSpan.firstStartYear,
+																	"–",
+																	presSpan.termEndYear,
+																	presSpan.termsCount > 1 ? /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																		className: "ml-1 text-[#F2D675]",
+																		children: [
+																			"(",
+																			presSpan.termsCount,
+																			"º mand.)"
+																		]
+																	}) : null
+																]
+															});
+														})()]
 													}),
 													/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 														className: "flex justify-between gap-2",
@@ -85116,7 +86814,7 @@ function FoundSchoolModal({ state, initialCity, initialRole, initialPlayerName =
 										className: "mt-1 flex items-center justify-between gap-2 rounded-lg border border-[#252B3B] bg-[#11141C]/80 px-3 py-2 text-xs text-[#F1EFEA]",
 										children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
 											className: "truncate font-medium",
-											children: city === "RJ" ? `${activeDivision.name} (${activeDivision.leagueId})` : `${activeDivision.name} · Avaliação (${activeDivision.leagueId})`
+											children: city === "RJ" ? `${activeDivision.name} (${getLeagueDisplayAcronym(state, activeDivision.leagueId)})` : `${activeDivision.name} · Avaliação (${getLeagueDisplayAcronym(state, activeDivision.leagueId)})`
 										}), /* @__PURE__ */ import_jsx_runtime.jsx(Lock, { className: "h-3.5 w-3.5 shrink-0 text-[#D4AF37]" })]
 									}),
 									/* @__PURE__ */ import_jsx_runtime.jsx("p", {
@@ -85392,7 +87090,7 @@ function AltaCupulaEditorPanel({ draft, onChangeMod, onNotify }) {
 	const [selectedDivId, setSelectedDivId] = import_react.useState(() => orderedDivisions[0]?.id ?? "RJ_ESPECIAL");
 	const activeDivId = draft.divisions[selectedDivId] ? selectedDivId : orderedDivisions[0]?.id ?? "RJ_ESPECIAL";
 	const division = draft.divisions[activeDivId];
-	const league = division ? draft.leagues[division.leagueId] : void 0;
+	division && draft.leagues[division.leagueId];
 	const divSchools = import_react.useMemo(() => {
 		if (!division) return [];
 		return Object.values(draft.schools).filter((s) => s.divisionId === division.id).sort((a, b) => b.prestige - a.prestige || a.shortName.localeCompare(b.shortName));
@@ -85791,7 +87489,7 @@ function AltaCupulaEditorPanel({ draft, onChangeMod, onNotify }) {
 								}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 									className: "mt-0.5 font-mono text-[11px] tabular-nums text-[#8F98AD]",
 									children: [
-										league?.acronym ?? division.leagueId,
+										getLeagueDisplayAcronym(draft, division.leagueId),
 										" · ",
 										divSchools.length,
 										" escolas · ",
@@ -85850,116 +87548,152 @@ function AltaCupulaEditorPanel({ draft, onChangeMod, onNotify }) {
 								}),
 								/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 									className: "grid gap-3 rounded-lg border border-white/[0.06] bg-[#0D1017] p-3 sm:grid-cols-2",
-									children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-										className: "space-y-1.5",
-										children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-											className: "flex items-center justify-between text-[11px]",
-											children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-												className: "text-[#98A0B3]",
-												children: "Quantidade de escolas protegidas"
-											}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-												className: "font-mono tabular-nums text-[#737C91]",
-												children: ["Máx. ", maxSafeShield]
+									children: [
+										/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "space-y-1.5",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex items-center justify-between text-[11px]",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+													className: "text-[#98A0B3]",
+													children: "Quantidade de escolas protegidas"
+												}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+													className: "font-mono tabular-nums text-[#737C91]",
+													children: ["Máx. ", maxSafeShield]
+												})]
+											}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex items-center gap-1.5",
+												children: [
+													/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+														type: "button",
+														"aria-label": "Diminuir quantidade",
+														onClick: () => handleChangeShieldCount(currentMaxShield - 1),
+														className: "inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#252B3B] bg-[#11141C] text-[#C6CBD6] hover:text-white cursor-pointer",
+														children: /* @__PURE__ */ import_jsx_runtime.jsx(Minus, { className: "h-3.5 w-3.5" })
+													}),
+													/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+														type: "number",
+														min: 1,
+														max: maxSafeShield,
+														value: currentMaxShield,
+														onChange: (e) => handleChangeShieldCount(Number(e.target.value)),
+														className: "h-8 w-16 rounded-md border border-[#252B3B] bg-[#11141C] px-2 text-center font-mono text-xs tabular-nums text-[#F1EFEA]"
+													}),
+													/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+														type: "button",
+														"aria-label": "Aumentar quantidade",
+														onClick: () => handleChangeShieldCount(currentMaxShield + 1),
+														className: "inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#252B3B] bg-[#11141C] text-[#C6CBD6] hover:text-white cursor-pointer",
+														children: /* @__PURE__ */ import_jsx_runtime.jsx(Plus, { className: "h-3.5 w-3.5" })
+													}),
+													/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+														type: "button",
+														onClick: handleAutoFillShield,
+														className: "ml-auto inline-flex h-8 items-center gap-1 rounded-md border border-[#252B3B] bg-[#11141C] px-2.5 text-[11px] font-medium text-[#E4C252] hover:border-[#D4AF37]/45 whitespace-nowrap cursor-pointer",
+														children: [
+															/* @__PURE__ */ import_jsx_runtime.jsx(Sparkles, { className: "h-3 w-3" }),
+															"Auto (",
+															currentMaxShield,
+															")"
+														]
+													})
+												]
 											})]
-										}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-											className: "flex items-center gap-1.5",
-											children: [
-												/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-													type: "button",
-													"aria-label": "Diminuir quantidade",
-													onClick: () => handleChangeShieldCount(currentMaxShield - 1),
-													className: "inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#252B3B] bg-[#11141C] text-[#C6CBD6] hover:text-white cursor-pointer",
-													children: /* @__PURE__ */ import_jsx_runtime.jsx(Minus, { className: "h-3.5 w-3.5" })
-												}),
-												/* @__PURE__ */ import_jsx_runtime.jsx("input", {
-													type: "number",
-													min: 1,
-													max: maxSafeShield,
-													value: currentMaxShield,
-													onChange: (e) => handleChangeShieldCount(Number(e.target.value)),
-													className: "h-8 w-16 rounded-md border border-[#252B3B] bg-[#11141C] px-2 text-center font-mono text-xs tabular-nums text-[#F1EFEA]"
-												}),
-												/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-													type: "button",
-													"aria-label": "Aumentar quantidade",
-													onClick: () => handleChangeShieldCount(currentMaxShield + 1),
-													className: "inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#252B3B] bg-[#11141C] text-[#C6CBD6] hover:text-white cursor-pointer",
-													children: /* @__PURE__ */ import_jsx_runtime.jsx(Plus, { className: "h-3.5 w-3.5" })
-												}),
-												/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-													type: "button",
-													onClick: handleAutoFillShield,
-													className: "ml-auto inline-flex h-8 items-center gap-1 rounded-md border border-[#252B3B] bg-[#11141C] px-2.5 text-[11px] font-medium text-[#E4C252] hover:border-[#D4AF37]/45 whitespace-nowrap cursor-pointer",
-													children: [
-														/* @__PURE__ */ import_jsx_runtime.jsx(Sparkles, { className: "h-3 w-3" }),
-														"Auto (",
-														currentMaxShield,
-														")"
-													]
-												})
-											]
-										})]
-									}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-										className: "space-y-1.5",
-										children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-											className: "flex items-center justify-between text-[11px]",
-											children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-												className: "text-[#98A0B3]",
-												children: "Tempo de proteção (anos)"
-											}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
-												className: "font-mono tabular-nums text-[#E4C252]",
-												children: formatRuleSpan(divConfig.relegationShield, draft.year, shieldActiveNow)
+										}),
+										(() => {
+											const pressure = evaluateAltaCupulaSurvivalPressure(draft, division.id);
+											if (!divConfig.relegationShield.enabled || pressure.effectiveProtectedCount === 0) return null;
+											return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: `sm:col-span-2 rounded-lg border px-3 py-2 text-[11px] leading-relaxed ${pressure.mobilized ? "border-amber-500/45 bg-amber-500/10 text-amber-200" : "border-[#252B3B] bg-[#11141C] text-[#98A0B3]"}`,
+												children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+													className: "flex flex-wrap items-center justify-between gap-2",
+													children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+														className: "font-semibold text-amber-100",
+														children: [
+															"Reação da IA na Plenária:",
+															" ",
+															pressure.mobilized ? `Bloco de Sobrevivência MOBILIZADO (${pressure.unprotectedCount} escolas)` : "Monitoramento diplomático"
+														]
+													}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+														className: "font-mono text-[10px] tabular-nums",
+														children: [
+															"Risco de queda das desprotegidas: ",
+															pressure.baseRelegationOddsPct,
+															"% →",
+															" ",
+															/* @__PURE__ */ import_jsx_runtime.jsxs("strong", {
+																className: "text-amber-100",
+																children: [pressure.compressedRelegationOddsPct, "%"]
+															})
+														]
+													})]
+												}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+													className: "mt-1 text-[11px] opacity-90",
+													children: pressure.summary
+												})]
+											});
+										})(),
+										/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "space-y-1.5",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex items-center justify-between text-[11px]",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+													className: "text-[#98A0B3]",
+													children: "Tempo de proteção (anos)"
+												}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+													className: "font-mono tabular-nums text-[#E4C252]",
+													children: formatRuleSpan(divConfig.relegationShield, draft.year, shieldActiveNow)
+												})]
+											}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex flex-wrap items-center gap-1.5",
+												children: [
+													/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+														type: "number",
+														min: 1,
+														max: MAX_SAFE_GAME_YEAR,
+														disabled: Boolean(divConfig.relegationShield.infinite),
+														value: divConfig.relegationShield.durationYears,
+														onChange: (e) => updateDivConfig((prev) => ({
+															...prev,
+															relegationShield: {
+																...prev.relegationShield,
+																startYear: draft.year,
+																infinite: false,
+																durationYears: clampInt(Number(e.target.value), 1, MAX_SAFE_GAME_YEAR)
+															}
+														})),
+														className: "h-8 w-24 rounded-md border border-[#252B3B] bg-[#11141C] px-2 text-center font-mono text-xs tabular-nums text-[#F1EFEA] disabled:opacity-45"
+													}),
+													YEAR_PRESETS.map((yrs) => /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+														type: "button",
+														onClick: () => updateDivConfig((prev) => ({
+															...prev,
+															relegationShield: {
+																...prev.relegationShield,
+																startYear: draft.year,
+																infinite: false,
+																durationYears: yrs
+															}
+														})),
+														className: `h-8 rounded-md border px-2 font-mono text-[11px] tabular-nums whitespace-nowrap cursor-pointer ${!divConfig.relegationShield.infinite && divConfig.relegationShield.durationYears === yrs ? "border-[#D4AF37]/50 bg-[#D4AF37]/15 text-[#F2D675]" : "border-[#252B3B] bg-[#11141C] text-[#8F98AD] hover:text-white"}`,
+														children: [yrs, "a"]
+													}, yrs)),
+													/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+														type: "button",
+														onClick: () => updateDivConfig((prev) => ({
+															...prev,
+															relegationShield: {
+																...prev.relegationShield,
+																startYear: draft.year,
+																infinite: !prev.relegationShield.infinite
+															}
+														})),
+														className: `h-8 rounded-md border px-2.5 text-[11px] font-semibold whitespace-nowrap cursor-pointer ${divConfig.relegationShield.infinite ? "border-emerald-400/55 bg-emerald-500/15 text-emerald-300" : "border-[#252B3B] bg-[#11141C] text-[#8F98AD] hover:text-white"}`,
+														children: "∞ Infinito"
+													})
+												]
 											})]
-										}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-											className: "flex flex-wrap items-center gap-1.5",
-											children: [
-												/* @__PURE__ */ import_jsx_runtime.jsx("input", {
-													type: "number",
-													min: 1,
-													max: MAX_SAFE_GAME_YEAR,
-													disabled: Boolean(divConfig.relegationShield.infinite),
-													value: divConfig.relegationShield.durationYears,
-													onChange: (e) => updateDivConfig((prev) => ({
-														...prev,
-														relegationShield: {
-															...prev.relegationShield,
-															startYear: draft.year,
-															infinite: false,
-															durationYears: clampInt(Number(e.target.value), 1, MAX_SAFE_GAME_YEAR)
-														}
-													})),
-													className: "h-8 w-24 rounded-md border border-[#252B3B] bg-[#11141C] px-2 text-center font-mono text-xs tabular-nums text-[#F1EFEA] disabled:opacity-45"
-												}),
-												YEAR_PRESETS.map((yrs) => /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-													type: "button",
-													onClick: () => updateDivConfig((prev) => ({
-														...prev,
-														relegationShield: {
-															...prev.relegationShield,
-															startYear: draft.year,
-															infinite: false,
-															durationYears: yrs
-														}
-													})),
-													className: `h-8 rounded-md border px-2 font-mono text-[11px] tabular-nums whitespace-nowrap cursor-pointer ${!divConfig.relegationShield.infinite && divConfig.relegationShield.durationYears === yrs ? "border-[#D4AF37]/50 bg-[#D4AF37]/15 text-[#F2D675]" : "border-[#252B3B] bg-[#11141C] text-[#8F98AD] hover:text-white"}`,
-													children: [yrs, "a"]
-												}, yrs)),
-												/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-													type: "button",
-													onClick: () => updateDivConfig((prev) => ({
-														...prev,
-														relegationShield: {
-															...prev.relegationShield,
-															startYear: draft.year,
-															infinite: !prev.relegationShield.infinite
-														}
-													})),
-													className: `h-8 rounded-md border px-2.5 text-[11px] font-semibold whitespace-nowrap cursor-pointer ${divConfig.relegationShield.infinite ? "border-emerald-400/55 bg-emerald-500/15 text-emerald-300" : "border-[#252B3B] bg-[#11141C] text-[#8F98AD] hover:text-white"}`,
-													children: "∞ Infinito"
-												})
-											]
-										})]
-									})]
+										})
+									]
 								}),
 								effectiveRelCount === 0 && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
 									className: "text-[11px] text-amber-300/90",
@@ -89948,8 +91682,12 @@ function App() {
 			changeLog: Array.isArray(raw.changeLog) ? raw.changeLog : [],
 			playerSchoolId: raw.playerSchoolId && mergedSchools[raw.playerSchoolId] ? raw.playerSchoolId : null
 		}))))))), { emitNews: false }), "hydrate").nextState);
+		const preNormalized = ensureCarnavalescoGenerationState(ensureMspbAcademiesState(normalizedBase));
 		return {
-			...ensureCarnavalescoGenerationState(ensureMspbAcademiesState(normalizedBase)),
+			...sanitizeAltaCupulaMod(enforcePatronInvariants({
+				...preNormalized,
+				schools: ensureAllSchoolsPresidentHistory(preNormalized.schools, preNormalized.year, preNormalized.changeLog, preNormalized.playerSchoolId, !preNormalized.directorMode && preNormalized.playerRole !== "carnavalesco" && !preNormalized.presidency?.councilOppositionMode)
+			})),
 			appeals: pruneLeagueAppeals(normalizedBase.appeals, normalizedBase.year, normalizedBase.week, normalizedBase.phase),
 			pressStatements: prunePressStatements(normalizedBase.pressStatements, normalizedBase.year, normalizedBase.week, normalizedBase.phase)
 		};
@@ -90183,13 +91921,14 @@ function App() {
 				...prev.professionals,
 				...newStaff
 			};
+			const foundedLeagueAcronym = getLeagueDisplayAcronym(prev, div.leagueId);
 			const foundedNews = {
 				id: `news_founded_${prev.year}_${schoolId}`,
 				year: prev.year,
 				city: input.city,
 				type: "regulation",
 				headline: `Nova escola fundada: ${input.name} estreia no ${div.shortName}!`,
-				detail: `Com sede em ${input.neighborhood}, a ${input.shortName} foi filiada à ${div.leagueId} e abrirá os desfiles de ${prev.year}.`
+				detail: `Com sede em ${input.neighborhood}, a ${input.shortName} foi filiada à ${foundedLeagueAcronym} e abrirá os desfiles de ${prev.year}.`
 			};
 			const baseNext = {
 				...prev,
@@ -90210,7 +91949,7 @@ function App() {
 					type: "division",
 					reason: "promoted",
 					newName: div.shortName,
-					summary: `Fundação oficial em ${input.neighborhood} e filiação ao ${div.shortName} (${div.leagueId}).`
+					summary: `Fundação oficial em ${input.neighborhood} e filiação ao ${div.shortName} (${foundedLeagueAcronym}).`
 				}, ...prev.changeLog ?? []].slice(0, 500),
 				selectedCity: input.city,
 				selectedDivisionId: div.id,
@@ -90231,7 +91970,15 @@ function App() {
 		setActiveTab("dashboard");
 		notify(`${input.shortName} fundada com sucesso! Estreia confirmada no ${state.divisions[entryDivisionId]?.name ?? "Grupo de Avaliação"}.`);
 	};
+	const isBlockedAsCounselor = () => {
+		if (!state.directorMode && isPlayerInCouncilOpposition(state)) {
+			notify("Em mandato de Conselheiro Deliberativo, apenas o Presidente IA executa funções executivas. Envie sugestões formais na aba Diretoria.");
+			return true;
+		}
+		return false;
+	};
 	const handleChooseEnredo = (schoolId, enredo) => {
+		if (isBlockedAsCounselor()) return;
 		setState((prev) => {
 			const s = prev.schools[schoolId];
 			if (!s) return prev;
@@ -90292,6 +92039,7 @@ function App() {
 			notify("No modo Carnavalesco, apenas o Presidente ou o Diretor de Carnaval escolhem o samba-enredo oficial. Você pode recomendar uma parceria no painel.");
 			return;
 		}
+		if (isBlockedAsCounselor()) return;
 		setState((prev) => {
 			const s = prev.schools[schoolId];
 			if (!s) return prev;
@@ -90321,6 +92069,7 @@ function App() {
 			notify("No modo Carnavalesco, o Diretor de Carnaval decide automaticamente em Outubro.");
 			return;
 		}
+		if (isBlockedAsCounselor()) return;
 		const targetSchool = state.schools[schoolId];
 		if (!targetSchool) return;
 		const div = state.divisions[targetSchool.divisionId];
@@ -90381,6 +92130,7 @@ function App() {
 			notify("Apenas o Presidente ou o Diretor de Carnaval conduzem a final de samba-enredo.");
 			return;
 		}
+		if (isBlockedAsCounselor()) return;
 		setState((prev) => {
 			const s = prev.schools[schoolId];
 			if (!s) return prev;
@@ -90405,6 +92155,7 @@ function App() {
 		notify("Novas 3 parcerias inscritas na final de samba.");
 	};
 	const handleInvestBarracao = (schoolId, target, amount, progressGain) => {
+		if (isBlockedAsCounselor()) return;
 		if (getEffectivePlayerRole(state) === "president") {
 			notify("No modo Presidente, somente o carnavalesco contratado cuida do desenvolvimento do barracão.");
 			return;
@@ -90438,8 +92189,8 @@ function App() {
 		notify(crisis ? `${target === "alegorias" ? "Alegorias" : "Fantasias"} avançaram +${effectiveGain}% (reduzido pela crise financeira · ${formatCurrency(amount)}).` : `${target === "alegorias" ? "Alegorias" : "Fantasias"} avançaram +${effectiveGain}% (${formatCurrency(amount)}).`);
 	};
 	const handlePayCaixinha = (schoolId) => {
-		if (getEffectivePlayerRole(state) === "carnavalesco") {
-			notify("O pagamento da caixinha da liga é atribuição exclusiva do presidente da escola.");
+		if (getEffectivePlayerRole(state) === "carnavalesco" || isBlockedAsCounselor()) {
+			if (getEffectivePlayerRole(state) === "carnavalesco") notify("O pagamento da caixinha da liga é atribuição exclusiva do presidente da escola.");
 			return;
 		}
 		const res = paySchoolCaixinha(state, schoolId);
@@ -90447,6 +92198,7 @@ function App() {
 		notify(res.message);
 	};
 	const handleRunEnsaio = (schoolId, cost) => {
+		if (isBlockedAsCounselor()) return;
 		setState((prev) => {
 			if (prev.phase !== "preparation") return prev;
 			const s = prev.schools[schoolId];
@@ -90472,6 +92224,7 @@ function App() {
 			notify("Apenas o presidente da agremiação pode contratar segmentos.");
 			return;
 		}
+		if (isBlockedAsCounselor()) return;
 		const targetSchool = state.schools[schoolId];
 		const targetPro = state.professionals[proId];
 		if (!targetSchool || !targetPro) return;
@@ -90592,6 +92345,7 @@ function App() {
 			notify("Apenas o presidente da agremiação pode rescindir contratos.");
 			return;
 		}
+		if (isBlockedAsCounselor()) return;
 		const pro = state.professionals[proId];
 		const school = state.schools[schoolId];
 		if (!pro || !school || pro.schoolId !== schoolId) return;
@@ -90633,6 +92387,7 @@ function App() {
 			notify("Apenas o presidente da agremiação pode renovar contratos.");
 			return;
 		}
+		if (isBlockedAsCounselor()) return;
 		const pro = state.professionals[proId];
 		const school = state.schools[schoolId];
 		if (!pro || !school || pro.schoolId !== schoolId) return;
@@ -90789,13 +92544,13 @@ function App() {
 		notify(res.message);
 	};
 	const handleSponsorNewGenCarnavalesco = (prospectId) => {
-		if (!state.playerSchoolId) return;
+		if (!state.playerSchoolId || isBlockedAsCounselor()) return;
 		const res = sponsorEmergingCarnavalesco(state, state.playerSchoolId, prospectId);
 		if (res.ok) setState(res.state);
 		notify(res.message);
 	};
 	const handleHireNewGenCarnavalesco = (prospectId) => {
-		if (!state.playerSchoolId) return;
+		if (!state.playerSchoolId || isBlockedAsCounselor()) return;
 		const existingCarn = Object.values(state.professionals).find((p) => p.schoolId === state.playerSchoolId && p.role === "carnavalesco");
 		if (existingCarn) {
 			const leaveCheck = canCarnavalescoLeaveSchool(state, existingCarn);
@@ -90851,22 +92606,41 @@ function App() {
 		notify("Arquivo salvo excluído.");
 	};
 	const handleApplyEditedState = (edited) => {
-		const { nextState: finalState, recalibratedDivisions } = reapplyAltaCupulaToOpenApuracao(ensureCarnavalescoGenerationState(ensureMspbAcademiesState(ensureCarnavalescoHistoriesState(runMathematicalHomeostasis(syncAllDivisionsCompensatoryRelegation(syncAllSchoolsAlegoriasByCarnavalesco(ensureEconomyState(ensurePatronsState(ensureSchoolsFinanceState(ensureDivisionFundsState(ensureCareerState(ensureCouncilsState(edited))))))), { emitNews: false }), "hydrate").nextState))), getDivisionHoldingMemberIds);
+		const normalized = ensureCarnavalescoGenerationState(ensureMspbAcademiesState(ensureCarnavalescoHistoriesState(runMathematicalHomeostasis(syncAllDivisionsCompensatoryRelegation(syncAllSchoolsAlegoriasByCarnavalesco(ensureEconomyState(ensurePatronsState(ensureSchoolsFinanceState(ensureDivisionFundsState(ensureCareerState(ensureCouncilsState(edited))))))), { emitNews: false }), "hydrate").nextState)));
+		const { nextState: afterReapply, recalibratedDivisions } = reapplyAltaCupulaToOpenApuracao(sanitizeAltaCupulaMod(enforcePatronInvariants({
+			...normalized,
+			schools: ensureAllSchoolsPresidentHistory(normalized.schools, normalized.year, normalized.changeLog, normalized.playerSchoolId, !normalized.directorMode && normalized.playerRole !== "carnavalesco" && !normalized.presidency?.councilOppositionMode)
+		})), getDivisionHoldingMemberIds);
+		let finalState = afterReapply;
+		const aiReactionNotes = [];
+		if (finalState.altaCupulaMod?.enabled) for (const divId of Object.keys(finalState.divisions)) {
+			const react = triggerImmediateAltaCupulaAiReaction(finalState, divId);
+			if (react.triggered) {
+				finalState = react.nextState;
+				if (react.summary) aiReactionNotes.push(react.summary);
+			}
+		}
 		setState(finalState);
 		const activeAltaCount = countActiveAltaCupulaRules(finalState.altaCupulaMod, finalState.year);
 		const configuredAltaCount = countConfiguredAltaCupulaRules(finalState.altaCupulaMod);
 		if (finalState.altaCupulaMod?.enabled) {
 			const recalibNote = recalibratedDivisions > 0 ? " Envelopes em aberto da apuração atualizados!" : "";
-			notify(`Alterações aplicadas! Mod Alta Cúpula ATIVO (${activeAltaCount} ${activeAltaCount === 1 ? "regra vigente" : "regras vigentes"} em ${finalState.year}).${recalibNote}`);
+			const blocNote = aiReactionNotes.length > 0 ? ` Bloco de Sobrevivência da IA protocolou pauta de expansão na plenária (${aiReactionNotes.length} grupo(s))!` : "";
+			notify(`Alterações aplicadas! Mod Alta Cúpula ATIVO (${activeAltaCount} ${activeAltaCount === 1 ? "regra vigente" : "regras vigentes"} em ${finalState.year}).${recalibNote}${blocNote}`);
 		} else if (configuredAltaCount > 0) notify(`Alterações aplicadas! Aviso: o Mod Alta Cúpula tem ${configuredAltaCount} ${configuredAltaCount === 1 ? "regra configurada" : "regras configuradas"}, mas está DESATIVADO — clique no botão mestre do mod para ativar.`);
 		else notify("Alterações do Editor Completo aplicadas!");
 	};
 	const handleUpgradeInfra = (schoolId, kind) => {
+		if (isBlockedAsCounselor()) return;
 		const res = upgradeSchoolInfrastructure(state, schoolId, kind);
 		setState(res.nextState);
 		notify(res.message);
 	};
 	const handleBoardAction = (schoolId, action, preferredProfile) => {
+		if (isBlockedAsCounselor()) return {
+			ok: false,
+			message: "Apenas o Presidente IA pode alterar a diretoria executiva."
+		};
 		const res = performPlayerSchoolBoardAction(state, schoolId, action, preferredProfile);
 		if (res.ok) setState(res.nextState);
 		notify(res.message);
@@ -90884,27 +92658,42 @@ function App() {
 			message: res.message
 		};
 	};
+	const handleSendCounselorSuggestion = (schoolId, suggestionType) => {
+		const res = sendCounselorSuggestionToAiPresident(state, schoolId, suggestionType);
+		if (res.ok) setState(res.nextState);
+		notify(res.message);
+		return {
+			ok: res.ok,
+			accepted: res.accepted,
+			message: res.message
+		};
+	};
 	const handleRespondSponsorProposal = (proposalId, accept) => {
+		if (isBlockedAsCounselor()) return;
 		const res = respondToSponsorProposal(state, proposalId, accept);
 		setState(res.nextState);
 		notify(res.message);
 	};
 	const handleTakeLoan = (schoolId, bankName, amount, termYears) => {
+		if (isBlockedAsCounselor()) return;
 		const res = takeBankLoan(state, schoolId, bankName, amount, termYears);
 		setState(res.nextState);
 		notify(res.message);
 	};
 	const handlePayoffLoan = (schoolId, loanId) => {
+		if (isBlockedAsCounselor()) return;
 		const res = payoffBankLoan(state, schoolId, loanId);
 		setState(res.nextState);
 		notify(res.message);
 	};
 	const handleRespondPatronInvite = (inviteId, accept) => {
+		if (isBlockedAsCounselor()) return;
 		const res = respondToPatronInvite(state, inviteId, accept);
 		setState(res.nextState);
 		notify(res.message);
 	};
 	const handleBreakPatronTies = (schoolId) => {
+		if (isBlockedAsCounselor()) return;
 		const res = breakPatronTies(state, schoolId);
 		setState(res.nextState);
 		notify(res.message);
@@ -91118,10 +92907,11 @@ function App() {
 		setState(nextState);
 		if (event) notify(event.summary);
 	};
-	const handleResolveCouncilElection = (runForCouncil) => {
-		const { nextState, event } = resolvePlayerCouncilElection(state, runForCouncil);
+	const handleResolveCouncilElection = (decision) => {
+		const { nextState, event } = resolvePlayerCouncilElection(state, decision);
 		if (event && state.playerSchoolId && state.schools[state.playerSchoolId]) {
 			const sc = state.schools[state.playerSchoolId];
+			const nextSc = nextState.schools[state.playerSchoolId];
 			const logEntry = {
 				id: `chg_player_council_${Date.now()}_${sc.id}`,
 				year: state.year,
@@ -91131,8 +92921,8 @@ function App() {
 				schoolName: sc.shortName,
 				type: "president",
 				reason: "election",
-				previousName: state.presidency?.formerPresidentName ?? sc.presidentName,
-				newName: event.type === "council_seat_won" ? "Conselheiro Efetivo" : "Assento Encerrado no Conselho",
+				previousName: event.type === "president_returned" ? sc.presidentName : state.presidency?.formerPresidentName ?? sc.presidentName,
+				newName: event.type === "president_returned" ? nextSc?.presidentName ?? state.presidency?.formerPresidentName ?? "Retorno à Presidência" : event.type === "president_comeback_lost" ? `${sc.presidentName} (Reeleito)` : event.type === "council_seat_won" ? "Conselheiro Efetivo" : "Assento Encerrado no Conselho",
 				summary: event.summary
 			};
 			setState({
@@ -91765,6 +93555,7 @@ function App() {
 								onInspectCarnavalesco: (proId) => setInspectedCarnavalescoId(proId),
 								onBoardAction: handleBoardAction,
 								onCouncilOppositionAction: handleCouncilOppositionAction,
+								onSendCounselorSuggestion: handleSendCounselorSuggestion,
 								onResolveCouncilElection: handleResolveCouncilElection
 							}),
 							activeTab === "schools" && /* @__PURE__ */ import_jsx_runtime.jsx(SchoolsDirectoryView, {

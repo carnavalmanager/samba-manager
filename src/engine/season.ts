@@ -72,6 +72,7 @@ import {
 import {
   driftAiDiplomacy,
   ensureCouncilsState,
+  evaluateAiAllianceBreakawayLeagues,
   holdLeaguePresidentElection,
   holdViradaDeMesaPlenary,
   runAiCouncilRotationAndNominations,
@@ -124,7 +125,15 @@ import { formatTenths } from './scoring';
 import {
   applyAltaCupulaModToDivisionResults,
   getAltaCupulaProtectedSchoolIds,
+  sanitizeAltaCupulaMod,
 } from './altaCupula';
+import {
+  ensureAllSchoolsPresidentHistory,
+  ensureSchoolPresidentHistory,
+  recordSchoolPresidentChange,
+  recordSchoolPresidentReelection,
+  recordSchoolPresidentTitle,
+} from './presidentHistory';
 import { simulateDivisionParades } from './simulation';
 import {
   DefeatedPresidentSeatInput,
@@ -228,11 +237,13 @@ export function toggleViradaDeMesa(state: GameState, divisionId: DivisionId): Ga
         ? reg.relegationCount
         : INITIAL_DIVISIONS[divisionId].regulation.relegationCount;
 
-    const baseRel =
+    const targetCap = reg.targetSchoolCount || Object.values(state.schools).filter((s) => s.divisionId === divisionId).length;
+    const rawBaseRel =
       reg.baseRelegationCount ??
       (reg.relegationCount > 0
         ? Math.max(1, reg.relegationCount - (reg.compensatoryRelegationAdded ?? 0))
         : INITIAL_DIVISIONS[divisionId].regulation.relegationCount);
+    const baseRel = targetCap <= 12 ? 1 : Math.max(1, rawBaseRel);
 
     const updatedResults = results.map((r) =>
       r.status === 'relegated' ? { ...r, status: 'safe' as const } : r
@@ -250,14 +261,18 @@ export function toggleViradaDeMesa(state: GameState, divisionId: DivisionId): Ga
     });
 
     const lowerDivId = getLowerDivisionId(div);
-    const incomingNext = lowerDivId
+    const lowerRawPromo = lowerDivId
       ? (state.divisions[lowerDivId]?.regulation.promotionCount ?? baseRel)
       : baseRel;
+    const incomingNext = Math.min(lowerRawPromo, baseRel);
     const currentDivCount = Object.values(state.schools).filter((s) => s.divisionId === divisionId).length;
     const projectedNextCount = currentDivCount + incomingNext;
-    const targetCap = reg.targetSchoolCount || currentDivCount;
-    const projectedNextRel = Math.max(baseRel, projectedNextCount + incomingNext - targetCap);
-    const projectedNextCut = Math.max(3, projectedNextCount - projectedNextRel + 1);
+    const preservedPenultimate = Math.max(2, targetCap - baseRel);
+    const projectedNextRel = Math.min(
+      Math.max(1, projectedNextCount - 2),
+      Math.max(baseRel, projectedNextCount - preservedPenultimate)
+    );
+    const projectedNextCut = Math.max(preservedPenultimate + 1, projectedNextCount - projectedNextRel + 1);
     const cutRangeText =
       projectedNextCut < projectedNextCount
         ? `do ${projectedNextCut}º ao ${projectedNextCount}º`
@@ -931,7 +946,8 @@ export function runMonthlyAiBarracaoTick(state: GameState, monthIdx: number): Ga
   if (state.phase !== 'preparation' || monthIdx < 2 || monthIdx > 12) return state;
 
   const priceIndex = getPriceIndex(state);
-  const playerSchoolId = state.directorMode ? null : state.playerSchoolId;
+  const playerSchoolId =
+    state.directorMode || state.presidency?.councilOppositionMode ? null : state.playerSchoolId;
   const nextSchools: Record<string, School> = { ...state.schools };
   const addedNews: MarketNewsItem[] = [];
 
@@ -1207,6 +1223,7 @@ export function createInitialGameState(): GameState {
   schools = prepareSchoolsForSeason(schools, divisions, year, null, false, undefined, professionals, 1);
   // Inicializa estrutura administrativa interna (Vice-Presidência, Direção Executiva, Conselho e Secretaria) em todas as escolas
   ensureAllSchoolInternalBoards(schools, divisions, year);
+  schools = ensureAllSchoolsPresidentHistory(schools, year);
 
   const raw: GameState = {
     version: 2,
@@ -1267,11 +1284,15 @@ export function startApuracaoPhase(state: GameState): GameState {
 
   // Garante que a escola do jogador tenha enredo e samba mínimos caso avance direto
   const priceIndex = getPriceIndex(afterSync);
+  const playerIsExecutive =
+    !afterSync.directorMode &&
+    afterSync.playerRole !== 'carnavalesco' &&
+    !afterSync.presidency?.councilOppositionMode;
   const preppedSchools = prepareSchoolsForSeason(
     afterSync.schools,
     afterSync.divisions,
     afterSync.year,
-    afterSync.directorMode ? null : afterSync.playerSchoolId,
+    playerIsExecutive ? afterSync.playerSchoolId : null,
     true,
     afterSync.retiredEnredoTitles,
     afterSync.professionals,
@@ -1565,6 +1586,7 @@ export function finalizeSeasonToOffseason(state: GameState): GameState {
         const baseInf = s.politicalInfluence ?? Math.min(95, Math.max(25, Math.round(s.prestige * 0.72)));
         const cleanBonus = r.totalPenaltyTenths === 0 ? 1 : 0;
         if (r.rank === 1) {
+          s.presidentHistory = recordSchoolPresidentTitle(s, working.year);
           if (div.tier === 1) {
             s.historicalTitles += 1;
             s.prestige = Math.min(99, s.prestige + 2);
@@ -1870,7 +1892,26 @@ export function advanceToNextSeason(state: GameState): GameState {
 
       const promotedInThisDiv = new Set<string>();
       const maxRegularPromoForDiv = results.length <= 12 ? 1 : div.regulation.promotionCount;
-      const effectivePromoCount = Math.min(div.regulation.promotionCount, maxRegularPromoForDiv);
+      let effectivePromoCount = Math.min(div.regulation.promotionCount, maxRegularPromoForDiv);
+      // Se a divisão acima está em readequação pós-virada de mesa (inchada acima do teto oficial e sem expansão ativa),
+      // trava o acesso deste grupo ao descenso regular base do grupo acima (ex.: 1 vaga para grupo de 12),
+      // garantindo que o grupo acima retorne ao tamanho exato sem prejudicar o 11º colocado!
+      if (upperId) {
+        const upperDiv = divisions[upperId];
+        const upperResultsCount = (state.currentResults[upperId] ?? []).length;
+        const upperTarget = upperDiv.regulation.targetSchoolCount || upperResultsCount;
+        const upperInReadjustment =
+          upperResultsCount > upperTarget &&
+          !upperDiv.regulation.expansionRelegationCancelled &&
+          !upperDiv.regulation.viradaDeMesaActive;
+        if (upperInReadjustment) {
+          const upperBaseRel =
+            upperTarget <= 12
+              ? 1
+              : Math.max(1, upperDiv.regulation.baseRelegationCount ?? INITIAL_DIVISIONS[upperId].regulation.relegationCount);
+          effectivePromoCount = Math.min(effectivePromoCount, upperBaseRel);
+        }
+      }
       if (upperId && effectivePromoCount > 0) {
         const toPromote = results.slice(0, Math.min(effectivePromoCount, results.length));
         for (let idx = 0; idx < toPromote.length; idx++) {
@@ -1893,8 +1934,8 @@ export function advanceToNextSeason(state: GameState): GameState {
       ) {
         const incomingFromLower = divisions[lowerId]?.regulation.promotionCount ?? 0;
         const verifiedSpec = computeCompensatoryRelegationSpec(div, results.length, incomingFromLower);
-        const rawEffectiveRel = Math.max(div.regulation.relegationCount, verifiedSpec.effectiveRel);
-        // Regra oficial: divisões com <= 12 escolas rebaixam sempre 1 (exceto redução explícita votada pelo grupo)
+        // Usa exatamente a especificação verificada que protege inviolavelmente a penúltima posição (ex.: 11º em grupo de 12/1)
+        const rawEffectiveRel = verifiedSpec.effectiveRel;
         const effectiveRelCount =
           results.length <= 12 && div.regulation.compensatoryReason !== 'group_reduction'
             ? Math.min(1, rawEffectiveRel)
@@ -1902,8 +1943,12 @@ export function advanceToNextSeason(state: GameState): GameState {
         const count = Math.min(effectiveRelCount, Math.max(0, results.length - 1));
         if (count > 0) {
           const holdingProtected = getDivisionHoldingMemberIds(state, divId);
+          const altaCupulaProtected = getAltaCupulaProtectedSchoolIds(state, divId);
           const eligibleToDrop = results.filter(
-            (r) => !holdingProtected.has(r.schoolId) && !promotedInThisDiv.has(r.schoolId)
+            (r) =>
+              !holdingProtected.has(r.schoolId) &&
+              !altaCupulaProtected.has(r.schoolId) &&
+              !promotedInThisDiv.has(r.schoolId)
           );
           const toRelegate = eligibleToDrop.slice(Math.max(0, eligibleToDrop.length - count));
           const relegatedNames: string[] = [];
@@ -2088,7 +2133,8 @@ export function advanceToNextSeason(state: GameState): GameState {
         : 0;
       const upperViradaSurplus =
         upperDiv &&
-        upperDiv.regulation.viradaDeMesaActive &&
+        (upperDiv.regulation.viradaDeMesaActive ||
+          upperCurrentCount > upperDiv.regulation.targetSchoolCount) &&
         !divisions[divId].regulation.expansionRelegationCancelled
           ? Math.max(0, upperCurrentCount - upperDiv.regulation.targetSchoolCount)
           : 0;
@@ -2275,12 +2321,25 @@ export function advanceToNextSeason(state: GameState): GameState {
         s.presidentTermStartYear = state.presidency.termStartYear;
         s.presidentTermEndYear = state.presidency.termEndYear;
       }
+      s.presidentHistory = ensureSchoolPresidentHistory(s, nextYear, state.changeLog, true);
+      continue;
+    }
+
+    // Se o jogador é Conselheiro de Oposição na escola e a eleição presidencial já aguarda/resolveu via painel do jogador,
+    // não atropela o comando com eleição automática cega da IA antes da decisão do jogador!
+    if (
+      playerInCouncilOpposition &&
+      s.id === state.playerSchoolId &&
+      (state.presidency?.councilElectionPending || state.presidency?.councilPresidentialElectionPending)
+    ) {
+      s.presidentHistory = ensureSchoolPresidentHistory(s, nextYear, state.changeLog, false);
       continue;
     }
 
     // Se um novo presidente acabou de ser eleito para iniciar em `nextYear` (ex.: vitória sobre o jogador no fim de `state.year`),
     // ele ainda não presidiu a temporada atual — pula avaliação de impeachment/eleição nesta primeira virada!
     if ((s.presidentTermStartYear ?? 0) >= nextYear) {
+      s.presidentHistory = ensureSchoolPresidentHistory(s, nextYear, state.changeLog, false);
       continue;
     }
 
@@ -2350,6 +2409,7 @@ export function advanceToNextSeason(state: GameState): GameState {
         lostYear: state.year,
         reason: 'impeached',
       });
+      s.presidentHistory = recordSchoolPresidentChange(s, nextPres, nextYear, 'impeachment', false);
       s.presidentName = nextPres;
       s.presidentTermStartYear = nextYear;
       s.presidentTermEndYear = nextYear + 2;
@@ -2406,6 +2466,7 @@ export function advanceToNextSeason(state: GameState): GameState {
         )
       );
       if (Math.random() < reelectChance) {
+        s.presidentHistory = recordSchoolPresidentReelection(s, nextYear, false);
         s.presidentTermStartYear = nextYear;
         s.presidentTermEndYear = nextYear + 2;
         changeEvents.push({
@@ -2450,6 +2511,7 @@ export function advanceToNextSeason(state: GameState): GameState {
         ) {
           nextPres = pickNewCpuPresident(`${s.id}_${tries}`, nextYear + tries, oldPres);
         }
+        s.presidentHistory = recordSchoolPresidentChange(s, nextPres, nextYear, 'election_lost', false);
         s.presidentName = nextPres;
         s.presidentTermStartYear = nextYear;
         s.presidentTermEndYear = nextYear + 2;
@@ -2968,6 +3030,7 @@ export function advanceToNextSeason(state: GameState): GameState {
     promotedIds,
     relegatedIds: Array.from(relegatedSet),
   });
+  nextBaseState = evaluateAiAllianceBreakawayLeagues(nextBaseState).nextState;
   for (const leagueId of Object.keys(nextBaseState.leagues)) {
     const council = nextBaseState.councils?.[leagueId];
     if (council?.president && council.president.termEndYear < nextYear) {
@@ -2992,8 +3055,9 @@ export function advanceToNextSeason(state: GameState): GameState {
   }
   nextBaseState = { ...nextBaseState, professionals: finalNormalizedPros };
 
-  // 10. Revisões periódicas de vagas, decisão do carnavalesco e Super Sistema Matemático de Autocorreção
-  const finalized = syncAllSchoolsAlegoriasByCarnavalesco(runPeriodicGroupSizeReviews(nextBaseState));
+  // 10. Sanitiza Mod Alta Cúpula após acessos/rebaixamentos, revisões de vagas e Homeostase Matemática
+  const sanitizedCupula = sanitizeAltaCupulaMod(nextBaseState);
+  const finalized = syncAllSchoolsAlegoriasByCarnavalesco(runPeriodicGroupSizeReviews(sanitizedCupula));
   return ensureCarnavalescoHistoriesState(
     syncPlayerCarnavalescoOwnership(runMathematicalHomeostasis(finalized, 'seasonal').nextState)
   );

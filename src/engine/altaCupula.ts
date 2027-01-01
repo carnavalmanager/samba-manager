@@ -230,6 +230,287 @@ export function countActiveAltaCupulaRules(
   return countConfiguredAltaCupulaRules(mod, year);
 }
 
+/**
+ * Remove automaticamente IDs de escolas que mudaram de divisão (acesso/rebaixamento)
+ * das regras de cada divisão no Mod Alta Cúpula, evitando regras fantasmas ou contadores inflados.
+ */
+export function sanitizeAltaCupulaMod(state: GameState): GameState {
+  const mod = state.altaCupulaMod;
+  if (!mod || !mod.divisions) return state;
+
+  let changed = false;
+  const nextDivisions: AltaCupulaModConfig['divisions'] = { ...mod.divisions };
+
+  for (const divId of Object.keys(mod.divisions) as DivisionId[]) {
+    const cfg = mod.divisions[divId];
+    const div = state.divisions[divId];
+    if (!cfg || !div) continue;
+
+    const validIds = new Set(
+      Object.values(state.schools)
+        .filter((s) => s.divisionId === divId)
+        .map((s) => s.id)
+    );
+    const maxSafe = getMaxSafeShieldCount(div, validIds.size);
+    const cleanShieldIds = Array.from(new Set(cfg.relegationShield.schoolIds)).filter((id) =>
+      validIds.has(id)
+    );
+    const cleanTopSixIds = Array.from(new Set(cfg.topSixRotation.schoolIds))
+      .filter((id) => validIds.has(id))
+      .slice(0, 6);
+    const clampedChampDay = Math.max(
+      1,
+      Math.min(Math.max(1, div.regulation.paradeNights), Math.round(cfg.championDayRule.championDay || 1))
+    );
+    const clampedMaxShield = Math.max(1, Math.min(Math.max(1, validIds.size), Math.round(cfg.relegationShield.maxSchools || 4)));
+
+    if (
+      cleanShieldIds.length !== cfg.relegationShield.schoolIds.length ||
+      cleanTopSixIds.length !== cfg.topSixRotation.schoolIds.length ||
+      clampedChampDay !== cfg.championDayRule.championDay ||
+      clampedMaxShield !== cfg.relegationShield.maxSchools ||
+      (cfg.relegationShield.enabled && cleanShieldIds.length > maxSafe)
+    ) {
+      changed = true;
+      nextDivisions[divId] = {
+        ...cfg,
+        relegationShield: {
+          ...cfg.relegationShield,
+          maxSchools: clampedMaxShield,
+          schoolIds: cleanShieldIds.slice(0, Math.max(1, maxSafe)),
+        },
+        topSixRotation: {
+          ...cfg.topSixRotation,
+          schoolIds: cleanTopSixIds,
+        },
+        championDayRule: {
+          ...cfg.championDayRule,
+          championDay: clampedChampDay,
+        },
+      };
+    }
+  }
+
+  if (!changed) return state;
+  return {
+    ...state,
+    altaCupulaMod: {
+      ...mod,
+      divisions: nextDivisions,
+    },
+  };
+}
+
+export interface AltaCupulaSurvivalPressureReport {
+  divisionId: DivisionId;
+  active: boolean;
+  mobilized: boolean;
+  groupCount: number;
+  targetSchoolCount: number;
+  maxAllowedTarget: number;
+  canExpand: boolean;
+  effectiveRelegationCount: number;
+  shieldProtectedCount: number;
+  effectiveProtectedCount: number;
+  protectedIds: string[];
+  unprotectedIds: string[];
+  unprotectedCount: number;
+  baseRelegationOddsPct: number;
+  compressedRelegationOddsPct: number;
+  compressionFactor: number;
+  /** Pressão política de sobrevivência das escolas desprotegidas (0..100) */
+  pressureScore: number;
+  /** Novo tamanho de grupo defendido pelo Bloco de Sobrevivência */
+  recommendedTarget: number;
+  /** Aumento desejado em relação ao tamanho atual do regulamento */
+  desiredExpansionDelta: number;
+  /** Estratégia alternativa caso o grupo já esteja no teto de escolas */
+  prefersRelegationCut: boolean;
+  severity: 'none' | 'alert' | 'high' | 'critical';
+  summary: string;
+}
+
+/**
+ * Avalia em tempo real a compressão de risco de rebaixamento provocada pelas escolas protegidas
+ * do Mod Alta Cúpula sobre as escolas desprotegidas controladas pela IA.
+ *
+ * Quanto mais escolas são protegidas no grupo fechado, menos vagas "vulneráveis" restam para
+ * absorver a zona de descenso — fazendo o risco real de queda das desprotegidas disparar.
+ * As escolas IA detectam essa matemática e articulam um Bloco de Sobrevivência na plenária
+ * para expandir o número de escolas no grupo (diluindo o risco e travando o rebaixamento).
+ */
+export function evaluateAltaCupulaSurvivalPressure(
+  state: GameState,
+  divisionId: DivisionId,
+  maxAllowedTarget?: number
+): AltaCupulaSurvivalPressureReport {
+  const div = state.divisions[divisionId];
+  const divSchools = Object.values(state.schools).filter((s) => s.divisionId === divisionId);
+  const groupCount = divSchools.length;
+  const targetSchoolCount = div?.regulation.targetSchoolCount ?? groupCount;
+  const defaultMax =
+    div?.tier === 1
+      ? Math.max(16, targetSchoolCount)
+      : div?.tier === 2
+        ? Math.max(18, targetSchoolCount)
+        : Math.max(18, targetSchoolCount);
+  const resolvedMax = Math.max(targetSchoolCount, maxAllowedTarget ?? defaultMax);
+
+  const empty: AltaCupulaSurvivalPressureReport = {
+    divisionId,
+    active: false,
+    mobilized: false,
+    groupCount,
+    targetSchoolCount,
+    maxAllowedTarget: resolvedMax,
+    canExpand: targetSchoolCount < resolvedMax,
+    effectiveRelegationCount: 0,
+    shieldProtectedCount: 0,
+    effectiveProtectedCount: 0,
+    protectedIds: [],
+    unprotectedIds: divSchools.map((s) => s.id),
+    unprotectedCount: groupCount,
+    baseRelegationOddsPct: 0,
+    compressedRelegationOddsPct: 0,
+    compressionFactor: 1,
+    pressureScore: 0,
+    recommendedTarget: targetSchoolCount,
+    desiredExpansionDelta: 0,
+    prefersRelegationCut: false,
+    severity: 'none',
+    summary: 'Sem compressão de rebaixamento por blindagens do Mod Alta Cúpula.',
+  };
+
+  if (!div || !state.altaCupulaMod?.enabled || groupCount < 4) {
+    return empty;
+  }
+
+  const cfg = state.altaCupulaMod.divisions?.[divisionId];
+  if (!cfg) return empty;
+
+  const shieldIds = getAltaCupulaProtectedSchoolIds(state, divisionId);
+  const effectiveProtectedSet = new Set<string>(shieldIds);
+  if (isAltaCupulaRuleActive(cfg.topSixRotation, state.year)) {
+    const validIds = new Set(divSchools.map((s) => s.id));
+    for (const id of cfg.topSixRotation.schoolIds) {
+      if (validIds.has(id)) effectiveProtectedSet.add(id);
+    }
+  }
+
+  const shieldProtectedCount = shieldIds.size;
+  const effectiveProtectedCount = effectiveProtectedSet.size;
+  if (shieldProtectedCount === 0 && effectiveProtectedCount === 0) {
+    return empty;
+  }
+
+  const reg = div.regulation;
+  const effectiveRelRaw = getEffectiveDivisionRelegationCount(div, groupCount);
+  const effectiveRelegationCount =
+    effectiveRelRaw > 0
+      ? effectiveRelRaw
+      : Math.max(0, reg.baseRelegationCount ?? reg.previousRelegationCount ?? 0);
+
+  if (effectiveRelegationCount <= 0) {
+    return {
+      ...empty,
+      active: true,
+      shieldProtectedCount,
+      effectiveProtectedCount,
+      protectedIds: Array.from(effectiveProtectedSet),
+      unprotectedIds: divSchools.filter((s) => !effectiveProtectedSet.has(s.id)).map((s) => s.id),
+      unprotectedCount: Math.max(0, groupCount - effectiveProtectedCount),
+    };
+  }
+
+  const protectedIds = Array.from(effectiveProtectedSet);
+  const unprotectedIds = divSchools
+    .filter((s) => !effectiveProtectedSet.has(s.id))
+    .map((s) => s.id);
+  const unprotectedCount = unprotectedIds.length;
+
+  const baseRelegationOddsPct = Number(((effectiveRelegationCount / Math.max(1, groupCount)) * 100).toFixed(1));
+  const compressedRelegationOddsPct = Number(
+    ((effectiveRelegationCount / Math.max(1, unprotectedCount)) * 100).toFixed(1)
+  );
+  const compressionFactor = Number(
+    (compressedRelegationOddsPct / Math.max(0.1, baseRelegationOddsPct)).toFixed(2)
+  );
+
+  // Fórmula de pressão política de sobrevivência (0..100):
+  // reage fortemente quando o número de protegidas aumenta e esmaga o colchão das desprotegidas
+  const protectedShare = effectiveProtectedCount / Math.max(1, groupCount);
+  const shieldShare = shieldProtectedCount / Math.max(1, groupCount);
+  const squeezeMargin = Math.max(0, (compressionFactor - 1) * 62);
+  const shareStress = protectedShare * 52 + shieldShare * 28;
+  const dangerZoneBonus =
+    unprotectedCount <= effectiveRelegationCount + 2
+      ? 26
+      : unprotectedCount <= effectiveRelegationCount + 4
+        ? 14
+        : 0;
+  const pressureScore = Math.max(
+    0,
+    Math.min(100, Math.round(squeezeMargin + shareStress * 0.55 + dangerZoneBonus))
+  );
+
+  const canExpand = targetSchoolCount < resolvedMax;
+  const mobilized =
+    (shieldProtectedCount >= 2 && (compressionFactor >= 1.2 || pressureScore >= 36)) ||
+    (effectiveProtectedCount >= 4 && compressionFactor >= 1.35);
+
+  const desiredStep =
+    !mobilized || !canExpand
+      ? 0
+      : pressureScore >= 72 || shieldProtectedCount >= 6
+        ? 2
+        : 1;
+  const recommendedTarget = canExpand
+    ? Math.min(resolvedMax, Math.max(targetSchoolCount, groupCount) + desiredStep)
+    : targetSchoolCount;
+  const desiredExpansionDelta = Math.max(0, recommendedTarget - targetSchoolCount);
+  const prefersRelegationCut = mobilized && !canExpand && effectiveRelegationCount > 1;
+
+  const severity: AltaCupulaSurvivalPressureReport['severity'] =
+    !mobilized
+      ? 'none'
+      : pressureScore >= 74
+        ? 'critical'
+        : pressureScore >= 52
+          ? 'high'
+          : 'alert';
+
+  const summary = mobilized
+    ? canExpand
+      ? `Bloco de Sobrevivência ativo (${unprotectedCount} desprotegidas): com ${shieldProtectedCount} escola(s) blindada(s), o risco real de rebaixamento das demais saltou de ${baseRelegationOddsPct}% para ${compressedRelegationOddsPct}% (${compressionFactor}x). As escolas IA articulam expandir o ${div.shortName} para ${recommendedTarget} agremiações na plenária.`
+      : `Bloco de Sobrevivência em alerta máximo: com ${shieldProtectedCount} blindada(s) no teto do grupo (${targetSchoolCount}), as desprotegidas pressionam a plenária para aliviar o regulamento de descenso.`
+    : `Blindagem moderada (${shieldProtectedCount} protegida(s)): risco das demais escolas em ${compressedRelegationOddsPct}% (${compressionFactor}x).`;
+
+  return {
+    divisionId,
+    active: true,
+    mobilized,
+    groupCount,
+    targetSchoolCount,
+    maxAllowedTarget: resolvedMax,
+    canExpand,
+    effectiveRelegationCount,
+    shieldProtectedCount,
+    effectiveProtectedCount,
+    protectedIds,
+    unprotectedIds,
+    unprotectedCount,
+    baseRelegationOddsPct,
+    compressedRelegationOddsPct,
+    compressionFactor,
+    pressureScore,
+    recommendedTarget,
+    desiredExpansionDelta,
+    prefersRelegationCut,
+    severity,
+    summary,
+  };
+}
+
 function stableHash(seed: string): number {
   let h = 2166136261;
   for (let i = 0; i < seed.length; i++) {
@@ -1059,9 +1340,21 @@ export function applyAltaCupulaModToDivisionResults(
         (r) => shieldIds.has(r.schoolId) && (r.status === 'relegated' || r.rank > safeRankLimit)
       );
       if (endangeredShields.length > 0) {
-        const safeUnprotected = ranked
+        // Prioriza escolas totalmente desprotegidas; caso Top 6 + blindagem ocupem todas as vagas seguras,
+        // usa fallback ordenado por menor pontuação entre escolas fora do shieldIds (e fora da campeã do dia)
+        const primaryCandidates = ranked
           .filter((r) => !protectedFromRelegation.has(r.schoolId) && r.rank <= safeRankLimit)
           .sort((a, b) => a.finalTotalTenths - b.finalTotalTenths);
+        const fallbackCandidates = ranked
+          .filter(
+            (r) =>
+              !shieldIds.has(r.schoolId) &&
+              r.schoolId !== forcedDayChampion?.schoolId &&
+              r.rank <= safeRankLimit &&
+              !primaryCandidates.some((p) => p.schoolId === r.schoolId)
+          )
+          .sort((a, b) => a.finalTotalTenths - b.finalTotalTenths);
+        const safeUnprotected = [...primaryCandidates, ...fallbackCandidates];
 
         for (const endg of endangeredShields) {
           const shRef = bySchoolId.get(endg.schoolId)!;
@@ -1101,10 +1394,11 @@ export function applyAltaCupulaModToDivisionResults(
  * mas ainda não tiveram a leitura de envelopes concluída (quando o jogador edita o mod ao vivo).
  */
 export function reapplyAltaCupulaToOpenApuracao(
-  state: GameState,
+  rawState: GameState,
   getHoldingMemberIds: (s: GameState, divId: DivisionId) => Set<string>
 ): { nextState: GameState; recalibratedDivisions: number } {
-  if (state.phase !== 'apuracao' || !state.altaCupulaMod?.enabled) {
+  const state = sanitizeAltaCupulaMod(rawState);
+  if (state.phase !== 'apuracao') {
     return { nextState: state, recalibratedDivisions: 0 };
   }
 
@@ -1119,12 +1413,23 @@ export function reapplyAltaCupulaToOpenApuracao(
     if (state.apuracaoCompleted?.[divId]) continue;
 
     const holdingIds = getHoldingMemberIds(state, divId);
-    nextResults[divId] = applyAltaCupulaModToDivisionResults(
-      existing,
-      div,
-      state,
-      holdingIds
-    );
+    if (state.altaCupulaMod?.enabled) {
+      nextResults[divId] = applyAltaCupulaModToDivisionResults(
+        existing,
+        div,
+        state,
+        holdingIds
+      );
+    } else {
+      // Se o mod foi desligado durante a apuração aberta, recalcula classificação e status sem blindagem do mod
+      nextResults[divId] = rankDivisionResults(
+        existing,
+        div.regulation,
+        div.city,
+        div.tier === 1,
+        holdingIds
+      );
+    }
     recalibratedDivisions++;
   }
 

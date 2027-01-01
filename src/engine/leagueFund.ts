@@ -26,7 +26,10 @@ import {
 import { getSchoolInfluence, getSchoolPresidentName } from './council';
 import { getEconomyState } from './economy';
 import { canPlayerActInDivision } from './governance';
-import { getAltaCupulaProtectedSchoolIds } from './altaCupula';
+import {
+  evaluateAltaCupulaSurvivalPressure,
+  getAltaCupulaProtectedSchoolIds,
+} from './altaCupula';
 import { formatCurrency, rankDivisionResults } from './scoring';
 
 /** Mês limite oficial para quitação da caixinha da liga (6 = Agosto, abertura do barracão). */
@@ -773,15 +776,36 @@ export function computeCompensatoryRelegationSpec(
     };
   }
 
-  const rawBaseRel = Math.max(
+  // Ancora o teto oficial do regulamento (targetSchoolCount) ANTES de calcular baseRel,
+  // impedindo que um inchaço temporário pós-virada (ex.: 12 -> 13) contamine o descenso base!
+  const fallbackBaseRel = Math.max(
     1,
-    reg.baseRelegationCount ??
-      reg.previousRelegationCount ??
-      (reg.relegationCount > 0 ? reg.relegationCount : INITIAL_DIVISIONS[division.id].regulation.relegationCount)
+    INITIAL_DIVISIONS[division.id]?.regulation.relegationCount ?? 1
   );
-  // Regra oficial: em divisões com 12 ou menos participantes, o descenso regular é SEMPRE 1;
-  // 2 ou mais rebaixamentos regulares só ocorrem em divisões com 13 ou mais escolas!
-  const baseRel = currentSchoolCount <= 12 ? 1 : rawBaseRel;
+  const storedBaseRel =
+    typeof reg.baseRelegationCount === 'number' && reg.baseRelegationCount > 0
+      ? reg.baseRelegationCount
+      : typeof reg.previousRelegationCount === 'number' && reg.previousRelegationCount > 0
+        ? reg.previousRelegationCount
+        : reg.relegationCount > 0 && (reg.compensatoryRelegationAdded ?? 0) > 0
+          ? Math.max(1, reg.relegationCount - (reg.compensatoryRelegationAdded ?? 0))
+          : reg.relegationCount > 0
+            ? reg.relegationCount
+            : fallbackBaseRel;
+
+  const rawTarget = Math.max(
+    4,
+    reg.targetSchoolCount || INITIAL_DIVISIONS[division.id]?.regulation.targetSchoolCount || currentSchoolCount
+  );
+
+  // Regra oficial ancorada ao TETO do regulamento (`rawTarget`):
+  // Em grupos cujo teto oficial é <= 12 escolas, o descenso regular é SEMPRE 1 (1 cai, 1 sobe).
+  // Mesmo quando uma virada de mesa incha temporariamente o grupo para 13 ou 14 escolas,
+  // `baseRel` permanece 1 e o excedente entra EXCLUSIVAMENTE como rebaixamento compensatório!
+  const baseRel =
+    rawTarget <= 12
+      ? 1
+      : Math.max(1, Math.min(storedBaseRel, Math.max(1, rawTarget - 2)));
 
   // Expansão aprovada na temporada: rebaixamento cancelado automaticamente
   if (reg.expansionRelegationCancelled) {
@@ -795,11 +819,11 @@ export function computeCompensatoryRelegationSpec(
     };
   }
 
-  const target = Math.max(baseRel + 2, reg.targetSchoolCount || currentSchoolCount);
+  const target = Math.max(baseRel + 2, rawTarget);
 
   // Última colocação prevista originalmente que abre a zona de descenso (ex.: 12 - 1 + 1 = 12º)
   const originalCutoffRank = Math.max(3, target - baseRel + 1);
-  // Penúltima posição imediatamente acima da zona original — SEMPRE preservada (ex.: 11º)
+  // Penúltima posição imediatamente acima da zona original — SEMPRE preservada (ex.: 11º num grupo de 12/1)
   const preservedPenultimateRank = Math.max(2, originalCutoffRank - 1);
 
   if (currentSchoolCount <= target) {
@@ -815,8 +839,7 @@ export function computeCompensatoryRelegationSpec(
     };
   }
 
-  // Em divisões com 12 ou menos participantes, o descenso regular é SEMPRE 1;
-  // 2 ou mais rebaixamentos só ocorrem se a divisão tiver 13+ participantes OU em redução explícita votada pelo grupo
+  // Em divisões com 12 ou menos participantes sem redução explícita de grupo, nunca rebaixa mais de 1
   if (currentSchoolCount <= 12 && reg.compensatoryReason !== 'group_reduction') {
     const safeRel = Math.min(Math.max(1, currentSchoolCount - 2), 1);
     const cutoff = Math.max(3, currentSchoolCount - safeRel + 1);
@@ -831,28 +854,33 @@ export function computeCompensatoryRelegationSpec(
   }
 
   // Com excesso (virada de mesa ou redução de grupo aprovada):
-  // rebaixa SOMENTE as agremiações que terminarem abaixo do limite de vagas do regulamento
-  // (ex.: limite 12 com 1 descenso normal inchado para 13 -> caem 2 escolas: 12ª e 13ª -> volta exatamente para 12;
-  // inchado para 14 -> caem 3 escolas: 12ª, 13ª e 14ª -> volta exatamente para 12!).
+  // rebaixa TODAS as agremiações a partir do corte original (`originalCutoffRank` até `currentSchoolCount`),
+  // preservando SEMPRE `preservedPenultimateRank` (ex.: 12/1 inchado para 13 -> caem 12ª e 13ª, preserva 11ª;
+  // inchado para 14 -> caem 12ª, 13ª e 14ª, preserva 11ª; 14/2 inchado para 16 -> caem 13ª..16ª, preserva 12ª!).
   const excess = currentSchoolCount - target;
-  const compRel = Math.max(baseRel + excess, currentSchoolCount - preservedPenultimateRank);
-  const balanceRel =
+  // Acessos vindos do grupo inferior durante readequação nunca podem violar o teto de baseRel
+  const expectedIncoming =
     typeof incomingPromotions === 'number'
-      ? Math.max(baseRel + excess, currentSchoolCount + Math.max(0, incomingPromotions) - target)
-      : compRel;
+      ? Math.max(0, Math.min(incomingPromotions, baseRel))
+      : baseRel;
+  // Limite máximo de quedas que preserva inviolavelmente `preservedPenultimateRank` (ex.: 13 - 11 = 2)
+  const maxPreservingPenultimate = Math.max(1, currentSchoolCount - preservedPenultimateRank);
+  // Quantidade exata para devolver o grupo ao `target` recebendo `expectedIncoming` acessos
+  const exactTargetReturnRel = Math.max(1, excess + expectedIncoming);
   const effectiveRel = Math.min(
     Math.max(1, currentSchoolCount - 2),
-    typeof incomingPromotions === 'number' ? balanceRel : compRel
+    maxPreservingPenultimate,
+    exactTargetReturnRel
   );
   const added = Math.max(0, effectiveRel - baseRel);
-  const cutoffRank = Math.max(3, currentSchoolCount - effectiveRel + 1);
+  const cutoffRank = Math.max(originalCutoffRank, currentSchoolCount - effectiveRel + 1);
   return {
     baseRel,
     excess,
     effectiveRel,
     added,
     cutoffRank,
-    preservedPenultimateRank: Math.max(2, cutoffRank - 1),
+    preservedPenultimateRank: Math.max(preservedPenultimateRank, cutoffRank - 1),
   };
 }
 
@@ -1450,9 +1478,17 @@ export function runGroupSizeReviewPlenary(
   const canShrink = currentTarget > bounds.min && !isBottomTierDivision(div);
 
   const playerManagedId =
-    !options?.aiAuto && !state.directorMode && canPlayerActInDivision(state, divisionId)
+    !options?.aiAuto &&
+    !state.directorMode &&
+    state.playerRole !== 'carnavalesco' &&
+    !state.presidency?.councilOppositionMode &&
+    canPlayerActInDivision(state, divisionId)
       ? state.playerSchoolId
       : null;
+
+  // Avalia pressão de sobrevivência das escolas IA contra blindagens do Mod Alta Cúpula
+  const survivalPressure = evaluateAltaCupulaSurvivalPressure(state, divisionId, bounds.max);
+  const protectedIdSet = new Set(survivalPressure.protectedIds);
 
   const ballots: DivisionSizeVoteBallot[] = [];
   let votesExpand = 0;
@@ -1476,6 +1512,10 @@ export function runGroupSizeReviewPlenary(
       const isRich = ob?.tierLabel === 'Cota Alta';
       const isThreatened = s.lastRank >= Math.max(1, groupSchools.length - 3);
       const inCrisis = Boolean(s.financialCrisis && !s.financialCrisis.settled);
+      const isUnprotectedUnderCupula =
+        survivalPressure.mobilized && !protectedIdSet.has(s.id);
+      const isProtectedUnderCupula =
+        survivalPressure.mobilized && protectedIdSet.has(s.id);
 
       let expandWeight = 0.14;
       let shrinkWeight = 0.14;
@@ -1495,6 +1535,22 @@ export function runGroupSizeReviewPlenary(
       if (isThreatened && canExpand) expandWeight += 0.22;
       if (inCrisis && canShrink) shrinkWeight -= 0.12; // em crise teme cair se o grupo enxugar
 
+      // BLOCO DE SOBREVIVÊNCIA (Mod Alta Cúpula):
+      // Escolas desprotegidas percebem a compressão matemática do risco de descenso e fecham bloco
+      // coeso para expandir o grupo na plenária (podendo aprovar por maioria mesmo contra o jogador!)
+      if (isUnprotectedUnderCupula && canExpand) {
+        const urgencyBoost = 2.4 + (survivalPressure.pressureScore / 28) + (isThreatened ? 1.2 : 0.4);
+        expandWeight += urgencyBoost;
+        keepWeight = Math.max(0.05, keepWeight * 0.14);
+        shrinkWeight = 0;
+      } else if (isProtectedUnderCupula) {
+        // Escolas blindadas tendem a defender o status quo enxuto, mas parte delas cede se a pressão for extrema
+        keepWeight += survivalPressure.pressureScore >= 70 ? 0.35 : 0.65;
+        if (survivalPressure.pressureScore >= 75 && canExpand) {
+          expandWeight += 0.35; // cede à pressão política para evitar racha/boicote na liga
+        }
+      }
+
       if (!canExpand) expandWeight = 0;
       if (!canShrink) shrinkWeight = 0;
 
@@ -1502,8 +1558,9 @@ export function runGroupSizeReviewPlenary(
       const roll = Math.random() * totalW;
       if (roll < expandWeight) {
         vote = 'expand';
-        reason =
-          fundRatio >= 1.15
+        reason = isUnprotectedUnderCupula
+          ? `Bloco de Sobrevivência: com ${survivalPressure.shieldProtectedCount} escola(s) blindada(s), nosso risco real de queda subiu para ${survivalPressure.compressedRelegationOddsPct}% (${survivalPressure.compressionFactor}x) — votou em bloco por expandir o grupo.`
+          : fundRatio >= 1.15
             ? 'Caixinha da liga superavitária comporta mais uma agremiação.'
             : 'Defendeu ampliar o grupo para fortalecer a representatividade.';
       } else if (roll < expandWeight + shrinkWeight) {
@@ -1514,7 +1571,9 @@ export function runGroupSizeReviewPlenary(
             : 'Preferiu um grupo mais enxuto e financeiramente sustentável.';
       } else {
         vote = 'keep';
-        reason = 'Considerou o tamanho atual equilibrado para o orçamento da liga.';
+        reason = isProtectedUnderCupula
+          ? 'Integrante do bloco protegido, defendeu manter o formato atual do grupo.'
+          : 'Considerou o tamanho atual equilibrado para o orçamento da liga.';
       }
     }
 
@@ -1533,8 +1592,16 @@ export function runGroupSizeReviewPlenary(
 
   let newTarget = currentTarget;
   if (votesExpand > votesKeep && votesExpand > votesShrink && canExpand) {
+    const survivalDoubleStep =
+      survivalPressure.mobilized &&
+      survivalPressure.desiredExpansionDelta >= 2 &&
+      votesExpand >= Math.ceil(groupSchools.length * 0.58) &&
+      currentTarget + 2 <= bounds.max;
     const strongExpandStep =
-      fundRatio >= 1.42 && votesExpand >= Math.ceil(groupSchools.length * 0.65) && currentTarget + 2 <= bounds.max
+      survivalDoubleStep ||
+      (fundRatio >= 1.42 &&
+        votesExpand >= Math.ceil(groupSchools.length * 0.65) &&
+        currentTarget + 2 <= bounds.max)
         ? 2
         : 1;
     newTarget = Math.min(bounds.max, currentTarget + strongExpandStep);
@@ -1549,7 +1616,9 @@ export function runGroupSizeReviewPlenary(
   const changed = newTarget !== currentTarget;
   const actionText =
     newTarget > currentTarget
-      ? `Expansão aprovada: ${currentTarget} → ${newTarget} agremiações`
+      ? survivalPressure.mobilized
+        ? `Expansão aprovada pelo Bloco de Sobrevivência: ${currentTarget} → ${newTarget} agremiações`
+        : `Expansão aprovada: ${currentTarget} → ${newTarget} agremiações`
       : newTarget < currentTarget
         ? `Enxugamento aprovado: ${currentTarget} → ${newTarget} agremiações`
         : `Tamanho mantido em ${currentTarget} agremiações`;

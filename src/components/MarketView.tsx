@@ -448,7 +448,7 @@ export function MarketView({
                   </div>
                 </div>
                 <p className="text-[11px] text-[#C6CBD6]">{offer.reason}</p>
-                {!isCarnavalesco && onRespondStaffPoachOffer && (
+                {!isExecutiveReadOnly && onRespondStaffPoachOffer && (
                   <div className="flex flex-wrap gap-2 pt-1">
                     <button
                       type="button"
@@ -812,7 +812,7 @@ export function MarketView({
 
               {/* Ações */}
               <div className="space-y-3 border-t border-white/8 pt-4">
-                {isCarnavalesco ? (
+                {isExecutiveReadOnly ? (
                   <>
                     {selectedPro.schoolId !== school.id && selectedQuote && (
                       <div className="space-y-1.5 bg-[#0B0E14] rounded-lg p-3 text-xs">

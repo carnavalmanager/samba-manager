@@ -115,10 +115,12 @@ export function RegulationEditor({
     isDivisionApuracaoDone && !isBottomTier ? getThreatenedBigSchools(state, division.id) : [];
 
   const isCarnavalesco = state.playerRole === 'carnavalesco' && !state.directorMode;
+  const isCouncilOpposition = Boolean(state.presidency?.councilOppositionMode && !state.directorMode);
   const topCouncilSchool = getTopConsideredCouncilSchool(state, leagueId);
   const playerSchoolInThisDiv =
     !state.directorMode &&
     !isCarnavalesco &&
+    !isCouncilOpposition &&
     Boolean(state.playerSchoolId && state.schools[state.playerSchoolId]?.divisionId === division.id);
   const canActInDiv = state.directorMode || playerSchoolInThisDiv;
   const playerIsDecider = canActInDiv && isPlayerDecisivePresident(state, leagueId);
@@ -304,6 +306,19 @@ export function RegulationEditor({
               <div className="pt-1 text-xs font-medium text-[#F2D675]">
                 Alterações: {prop.changes.join(' · ')}
               </div>
+              {prop.survivalBlocMeta && (
+                <div className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                  <strong className="text-amber-100">
+                    Bloco de Sobrevivência contra Mod Alta Cúpula ({prop.survivalBlocMeta.unprotectedCount} desprotegidas vs {prop.survivalBlocMeta.protectedCount} blindadas):
+                  </strong>{' '}
+                  risco real de descenso saltou de{' '}
+                  <span className="font-mono font-semibold">{prop.survivalBlocMeta.baseRelegationOddsPct}%</span> para{' '}
+                  <span className="font-mono font-semibold text-amber-100">
+                    {prop.survivalBlocMeta.compressedRelegationOddsPct}%
+                  </span>
+                  . O bloco pode aprovar a expansão por maioria absoluta na plenária.
+                </div>
+              )}
             </div>
 
             {onVotePendingProposal && state.phase !== 'apuracao' && (

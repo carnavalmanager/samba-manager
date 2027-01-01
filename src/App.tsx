@@ -24,6 +24,7 @@ import {
 import {
   ActiveTab,
   CityId,
+  CounselorSuggestionType,
   DivisionId,
   DivisionRegulation,
   EnredoOption,
@@ -87,10 +88,12 @@ import {
   PlayerBoardActionType,
   performPlayerCouncilOppositionAction,
   performPlayerSchoolBoardAction,
+  sendCounselorSuggestionToAiPresident,
 } from './engine/schoolBoard';
 import {
   ensureCouncilsState,
   foundBreakawayLeague,
+  getLeagueDisplayAcronym,
   hasPlayerSubmittedRegulationProposalThisSeason,
   holdLeaguePresidentElection,
   holdRegulationPlenary,
@@ -98,6 +101,7 @@ import {
   nominateLeaguePresidentCandidate,
   performPoliticalLobby,
   runCouncilElection,
+  triggerImmediateAltaCupulaAiReaction,
   votePendingRegulationProposal,
 } from './engine/council';
 import {
@@ -110,6 +114,7 @@ import {
   countActiveAltaCupulaRules,
   countConfiguredAltaCupulaRules,
   reapplyAltaCupulaToOpenApuracao,
+  sanitizeAltaCupulaMod,
 } from './engine/altaCupula';
 import {
   ensureDivisionFundsState,
@@ -126,9 +131,11 @@ import {
 } from './engine/finance';
 import {
   breakPatronTies,
+  enforcePatronInvariants,
   ensurePatronsState,
   respondToPatronInvite,
 } from './engine/patrons';
+import { ensureAllSchoolsPresidentHistory } from './engine/presidentHistory';
 import {
   type FileAppealParams,
   fileLeagueAppeal,
@@ -141,6 +148,7 @@ import {
   voteLeagueAppealPlenary,
 } from './engine/appeals';
 import {
+  type CouncilElectionDecision,
   assignPlayerAsCarnavalesco,
   canCarnavalescoLeaveSchool,
   canSchoolRequestCarnavalescoRenewal,
@@ -604,8 +612,22 @@ export default function App() {
       ).nextState
     );
 
-    const withAcademiesAndGen = ensureCarnavalescoGenerationState(
+    const preNormalized = ensureCarnavalescoGenerationState(
       ensureMspbAcademiesState(normalizedBase)
+    );
+    const withAcademiesAndGen = sanitizeAltaCupulaMod(
+      enforcePatronInvariants({
+        ...preNormalized,
+        schools: ensureAllSchoolsPresidentHistory(
+          preNormalized.schools,
+          preNormalized.year,
+          preNormalized.changeLog,
+          preNormalized.playerSchoolId,
+          !preNormalized.directorMode &&
+            preNormalized.playerRole !== 'carnavalesco' &&
+            !preNormalized.presidency?.councilOppositionMode
+        ),
+      })
     );
 
     return {
@@ -890,13 +912,14 @@ export default function App() {
       const newStaff = generateStaffForNewSchool(newSchool, updatedDiv);
       const nextProfessionals = { ...prev.professionals, ...newStaff };
 
+      const foundedLeagueAcronym = getLeagueDisplayAcronym(prev, div.leagueId);
       const foundedNews = {
         id: `news_founded_${prev.year}_${schoolId}`,
         year: prev.year,
         city: input.city,
         type: 'regulation' as const,
         headline: `Nova escola fundada: ${input.name} estreia no ${div.shortName}!`,
-        detail: `Com sede em ${input.neighborhood}, a ${input.shortName} foi filiada à ${div.leagueId} e abrirá os desfiles de ${prev.year}.`,
+        detail: `Com sede em ${input.neighborhood}, a ${input.shortName} foi filiada à ${foundedLeagueAcronym} e abrirá os desfiles de ${prev.year}.`,
       };
 
       const baseNext: GameState = {
@@ -916,7 +939,7 @@ export default function App() {
             type: 'division' as const,
             reason: 'promoted' as const,
             newName: div.shortName,
-            summary: `Fundação oficial em ${input.neighborhood} e filiação ao ${div.shortName} (${div.leagueId}).`,
+            summary: `Fundação oficial em ${input.neighborhood} e filiação ao ${div.shortName} (${foundedLeagueAcronym}).`,
           },
           ...(prev.changeLog ?? []),
         ].slice(0, 500),
@@ -955,7 +978,18 @@ export default function App() {
     );
   };
 
+  const isBlockedAsCounselor = () => {
+    if (!state.directorMode && isPlayerInCouncilOpposition(state)) {
+      notify(
+        'Em mandato de Conselheiro Deliberativo, apenas o Presidente IA executa funções executivas. Envie sugestões formais na aba Diretoria.'
+      );
+      return true;
+    }
+    return false;
+  };
+
   const handleChooseEnredo = (schoolId: string, enredo: EnredoOption) => {
+    if (isBlockedAsCounselor()) return;
     setState((prev) => {
       const s = prev.schools[schoolId];
       if (!s) return prev;
@@ -1039,6 +1073,7 @@ export default function App() {
       );
       return;
     }
+    if (isBlockedAsCounselor()) return;
     setState((prev) => {
       const s = prev.schools[schoolId];
       if (!s) return prev;
@@ -1072,6 +1107,7 @@ export default function App() {
       notify('No modo Carnavalesco, o Diretor de Carnaval decide automaticamente em Outubro.');
       return;
     }
+    if (isBlockedAsCounselor()) return;
     const targetSchool = state.schools[schoolId];
     if (!targetSchool) return;
     const div = state.divisions[targetSchool.divisionId];
@@ -1138,6 +1174,7 @@ export default function App() {
       notify('Apenas o Presidente ou o Diretor de Carnaval conduzem a final de samba-enredo.');
       return;
     }
+    if (isBlockedAsCounselor()) return;
     setState((prev) => {
       const s = prev.schools[schoolId];
       if (!s) return prev;
@@ -1175,6 +1212,7 @@ export default function App() {
     amount: number,
     progressGain: number
   ) => {
+    if (isBlockedAsCounselor()) return;
     if (getEffectivePlayerRole(state) === 'president') {
       notify(
         'No modo Presidente, somente o carnavalesco contratado cuida do desenvolvimento do barracão.'
@@ -1222,8 +1260,10 @@ export default function App() {
   };
 
   const handlePayCaixinha = (schoolId: string) => {
-    if (getEffectivePlayerRole(state) === 'carnavalesco') {
-      notify('O pagamento da caixinha da liga é atribuição exclusiva do presidente da escola.');
+    if (getEffectivePlayerRole(state) === 'carnavalesco' || isBlockedAsCounselor()) {
+      if (getEffectivePlayerRole(state) === 'carnavalesco') {
+        notify('O pagamento da caixinha da liga é atribuição exclusiva do presidente da escola.');
+      }
       return;
     }
     const res = paySchoolCaixinha(state, schoolId);
@@ -1234,6 +1274,7 @@ export default function App() {
   };
 
   const handleRunEnsaio = (schoolId: string, cost: number) => {
+    if (isBlockedAsCounselor()) return;
     setState((prev) => {
       if (prev.phase !== 'preparation') return prev;
       const s = prev.schools[schoolId];
@@ -1265,6 +1306,7 @@ export default function App() {
       notify('Apenas o presidente da agremiação pode contratar segmentos.');
       return;
     }
+    if (isBlockedAsCounselor()) return;
     const targetSchool = state.schools[schoolId];
     const targetPro = state.professionals[proId];
     if (!targetSchool || !targetPro) return;
@@ -1419,6 +1461,7 @@ export default function App() {
       notify('Apenas o presidente da agremiação pode rescindir contratos.');
       return;
     }
+    if (isBlockedAsCounselor()) return;
     const pro = state.professionals[proId];
     const school = state.schools[schoolId];
     if (!pro || !school || pro.schoolId !== schoolId) return;
@@ -1465,6 +1508,7 @@ export default function App() {
       notify('Apenas o presidente da agremiação pode renovar contratos.');
       return;
     }
+    if (isBlockedAsCounselor()) return;
     const pro = state.professionals[proId];
     const school = state.schools[schoolId];
     if (!pro || !school || pro.schoolId !== schoolId) return;
@@ -1670,14 +1714,14 @@ export default function App() {
   };
 
   const handleSponsorNewGenCarnavalesco = (prospectId: string) => {
-    if (!state.playerSchoolId) return;
+    if (!state.playerSchoolId || isBlockedAsCounselor()) return;
     const res = sponsorEmergingCarnavalesco(state, state.playerSchoolId, prospectId);
     if (res.ok) setState(res.state);
     notify(res.message);
   };
 
   const handleHireNewGenCarnavalesco = (prospectId: string) => {
-    if (!state.playerSchoolId) return;
+    if (!state.playerSchoolId || isBlockedAsCounselor()) return;
     const existingCarn = Object.values(state.professionals).find(
       (p) => p.schoolId === state.playerSchoolId && p.role === 'carnavalesco'
     );
@@ -1762,10 +1806,33 @@ export default function App() {
         )
       )
     );
-    const { nextState: finalState, recalibratedDivisions } = reapplyAltaCupulaToOpenApuracao(
-      normalized,
+    const withPresHistory = {
+      ...normalized,
+      schools: ensureAllSchoolsPresidentHistory(
+        normalized.schools,
+        normalized.year,
+        normalized.changeLog,
+        normalized.playerSchoolId,
+        !normalized.directorMode &&
+          normalized.playerRole !== 'carnavalesco' &&
+          !normalized.presidency?.councilOppositionMode
+      ),
+    };
+    const { nextState: afterReapply, recalibratedDivisions } = reapplyAltaCupulaToOpenApuracao(
+      sanitizeAltaCupulaMod(enforcePatronInvariants(withPresHistory)),
       getDivisionHoldingMemberIds
     );
+    let finalState = afterReapply;
+    const aiReactionNotes: string[] = [];
+    if (finalState.altaCupulaMod?.enabled) {
+      for (const divId of Object.keys(finalState.divisions) as DivisionId[]) {
+        const react = triggerImmediateAltaCupulaAiReaction(finalState, divId);
+        if (react.triggered) {
+          finalState = react.nextState;
+          if (react.summary) aiReactionNotes.push(react.summary);
+        }
+      }
+    }
     setState(finalState);
 
     const activeAltaCount = countActiveAltaCupulaRules(finalState.altaCupulaMod, finalState.year);
@@ -1773,8 +1840,12 @@ export default function App() {
     if (finalState.altaCupulaMod?.enabled) {
       const recalibNote =
         recalibratedDivisions > 0 ? ' Envelopes em aberto da apuração atualizados!' : '';
+      const blocNote =
+        aiReactionNotes.length > 0
+          ? ` Bloco de Sobrevivência da IA protocolou pauta de expansão na plenária (${aiReactionNotes.length} grupo(s))!`
+          : '';
       notify(
-        `Alterações aplicadas! Mod Alta Cúpula ATIVO (${activeAltaCount} ${activeAltaCount === 1 ? 'regra vigente' : 'regras vigentes'} em ${finalState.year}).${recalibNote}`
+        `Alterações aplicadas! Mod Alta Cúpula ATIVO (${activeAltaCount} ${activeAltaCount === 1 ? 'regra vigente' : 'regras vigentes'} em ${finalState.year}).${recalibNote}${blocNote}`
       );
     } else if (configuredAltaCount > 0) {
       notify(
@@ -1786,6 +1857,7 @@ export default function App() {
   };
 
   const handleUpgradeInfra = (schoolId: string, kind: 'barracao' | 'quadra' | 'socio') => {
+    if (isBlockedAsCounselor()) return;
     const res = upgradeSchoolInfrastructure(state, schoolId, kind);
     setState(res.nextState);
     notify(res.message);
@@ -1796,6 +1868,9 @@ export default function App() {
     action: PlayerBoardActionType,
     preferredProfile?: string
   ) => {
+    if (isBlockedAsCounselor()) {
+      return { ok: false, message: 'Apenas o Presidente IA pode alterar a diretoria executiva.' };
+    }
     const res = performPlayerSchoolBoardAction(state, schoolId, action, preferredProfile);
     if (res.ok) {
       setState(res.nextState);
@@ -1816,31 +1891,48 @@ export default function App() {
     return { ok: res.ok, message: res.message };
   };
 
+  const handleSendCounselorSuggestion = (
+    schoolId: string,
+    suggestionType: CounselorSuggestionType
+  ) => {
+    const res = sendCounselorSuggestionToAiPresident(state, schoolId, suggestionType);
+    if (res.ok) {
+      setState(res.nextState);
+    }
+    notify(res.message);
+    return { ok: res.ok, accepted: res.accepted, message: res.message };
+  };
+
   const handleRespondSponsorProposal = (proposalId: string, accept: boolean) => {
+    if (isBlockedAsCounselor()) return;
     const res = respondToSponsorProposal(state, proposalId, accept);
     setState(res.nextState);
     notify(res.message);
   };
 
   const handleTakeLoan = (schoolId: string, bankName: string, amount: number, termYears: number) => {
+    if (isBlockedAsCounselor()) return;
     const res = takeBankLoan(state, schoolId, bankName, amount, termYears);
     setState(res.nextState);
     notify(res.message);
   };
 
   const handlePayoffLoan = (schoolId: string, loanId: string) => {
+    if (isBlockedAsCounselor()) return;
     const res = payoffBankLoan(state, schoolId, loanId);
     setState(res.nextState);
     notify(res.message);
   };
 
   const handleRespondPatronInvite = (inviteId: string, accept: boolean) => {
+    if (isBlockedAsCounselor()) return;
     const res = respondToPatronInvite(state, inviteId, accept);
     setState(res.nextState);
     notify(res.message);
   };
 
   const handleBreakPatronTies = (schoolId: string) => {
+    if (isBlockedAsCounselor()) return;
     const res = breakPatronTies(state, schoolId);
     setState(res.nextState);
     notify(res.message);
@@ -2146,10 +2238,11 @@ export default function App() {
     if (event) notify(event.summary);
   };
 
-  const handleResolveCouncilElection = (runForCouncil: boolean) => {
-    const { nextState, event } = resolvePlayerCouncilElection(state, runForCouncil);
+  const handleResolveCouncilElection = (decision: CouncilElectionDecision) => {
+    const { nextState, event } = resolvePlayerCouncilElection(state, decision);
     if (event && state.playerSchoolId && state.schools[state.playerSchoolId]) {
       const sc = state.schools[state.playerSchoolId];
+      const nextSc = nextState.schools[state.playerSchoolId];
       const logEntry = {
         id: `chg_player_council_${Date.now()}_${sc.id}`,
         year: state.year,
@@ -2159,11 +2252,18 @@ export default function App() {
         schoolName: sc.shortName,
         type: 'president' as const,
         reason: 'election' as const,
-        previousName: state.presidency?.formerPresidentName ?? sc.presidentName,
+        previousName:
+          event.type === 'president_returned'
+            ? sc.presidentName
+            : (state.presidency?.formerPresidentName ?? sc.presidentName),
         newName:
-          event.type === 'council_seat_won'
-            ? 'Conselheiro Efetivo'
-            : 'Assento Encerrado no Conselho',
+          event.type === 'president_returned'
+            ? (nextSc?.presidentName ?? state.presidency?.formerPresidentName ?? 'Retorno à Presidência')
+            : event.type === 'president_comeback_lost'
+              ? `${sc.presidentName} (Reeleito)`
+              : event.type === 'council_seat_won'
+                ? 'Conselheiro Efetivo'
+                : 'Assento Encerrado no Conselho',
         summary: event.summary,
       };
       setState({
@@ -2932,6 +3032,7 @@ export default function App() {
               onInspectCarnavalesco={(proId) => setInspectedCarnavalescoId(proId)}
               onBoardAction={handleBoardAction}
               onCouncilOppositionAction={handleCouncilOppositionAction}
+              onSendCounselorSuggestion={handleSendCounselorSuggestion}
               onResolveCouncilElection={handleResolveCouncilElection}
             />
           )}

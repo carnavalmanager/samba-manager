@@ -300,7 +300,11 @@ export function computeQuadraProfile(
  */
 export function runMonthlyBinaryAiTick(state: GameState, monthIndex: number): GameState {
   const playerManagedId =
-    !state.directorMode && state.playerSchoolId ? state.playerSchoolId : null;
+    !state.directorMode &&
+    !state.presidency?.councilOppositionMode &&
+    state.playerSchoolId
+      ? state.playerSchoolId
+      : null;
   const schoolIds = Object.keys(state.schools);
   const bitmasks = new Uint32Array(schoolIds.length);
 
