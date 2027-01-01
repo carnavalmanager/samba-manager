@@ -43,6 +43,11 @@ import {
   computeCarnavalescoCareerSummary,
   formatQuesitoAvg,
 } from '../engine/carnavalescoHistory';
+import {
+  getCarnavalTenureYears,
+  getRemainingFixedSeasons,
+  isExclusiveAtHomeSchool,
+} from '../engine/generationalLifecycle';
 import { formatCurrency } from '../engine/scoring';
 import { MspbAcademyPanel } from './MspbAcademyPanel';
 import { CarnavalescoGenerationPanel } from './CarnavalescoGenerationPanel';
@@ -153,6 +158,8 @@ export function MarketView({
       councils: state.councils,
       marketHeatIndex: marketHeat.inflationIndex,
       offerBoostPct,
+      currentYear: state.year,
+      rejectedStaffOffers: state.rejectedStaffOffers,
     });
   }, [
     selectedPro,
@@ -160,6 +167,8 @@ export function MarketView({
     state.schools,
     state.divisions,
     state.councils,
+    state.year,
+    state.rejectedStaffOffers,
     priceIndex,
     marketHeat.inflationIndex,
     offerBoostPct,
@@ -964,14 +973,41 @@ export function MarketView({
                       </button>
                     )}
 
+                    {isExclusiveAtHomeSchool(selectedPro) && (
+                      <div className="flex items-start gap-2 rounded-lg border border-[#D4AF37]/30 bg-[#D4AF37]/10 px-3 py-2 text-[11px] text-[#F2D675]">
+                        <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#D4AF37]" />
+                        <span>
+                          Ídolo de fidelidade vitalícia exclusiva da {school.shortName} (
+                          {getCarnavalTenureYears(
+                            selectedPro.careerStartYear,
+                            selectedPro.age,
+                            state.year,
+                            selectedPro.id
+                          )}{' '}
+                          anos de Carnaval
+                          {(() => {
+                            const rem = getRemainingFixedSeasons(selectedPro, state.year);
+                            return rem !== null
+                              ? ` · despedida prevista em ${selectedPro.fixedRetirementYear}, faltam ${rem} ${rem === 1 ? 'Carnaval' : 'Carnavais'}`
+                              : ' · permanece até se aposentar';
+                          })()}
+                          ).
+                        </span>
+                      </div>
+                    )}
+
                     <button
                       type="button"
-                      disabled={isLocked || carnFireLocked}
+                      disabled={isLocked || carnFireLocked || isExclusiveAtHomeSchool(selectedPro)}
                       onClick={() => onFire(school.id, selectedPro.id)}
                       className="flex w-full items-center justify-center gap-2 rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 hover:bg-red-500/20 disabled:opacity-40 cursor-pointer"
                     >
                       <UserMinus className="h-3.5 w-3.5" />
-                      {carnFireLocked ? 'Vínculo ativo até o fim da apuração' : 'Rescindir Contrato'}
+                      {isExclusiveAtHomeSchool(selectedPro)
+                        ? 'Ídolo vitalício (intransferível até aposentadoria)'
+                        : carnFireLocked
+                          ? 'Vínculo ativo até o fim da apuração'
+                          : 'Rescindir Contrato'}
                     </button>
                     {carnFireLocked && selectedCarnLeaveCheck.reason && (
                       <p className="text-center text-[11px] text-amber-300/90">
@@ -1062,6 +1098,33 @@ export function MarketView({
                       )}
                     </div>
 
+                    {selectedQuote.blockedByExclusivity && (
+                      <div className="flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                        <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+                        <span>
+                          Fidelidade absoluta: {selectedPro.name} canta exclusivamente na{' '}
+                          <strong className="text-[#F7F5F0]">
+                            {selectedQuote.exclusiveSchoolName ?? 'sua escola de origem'}
+                          </strong>{' '}
+                          até se aposentar e não aceita propostas de outras agremiações.
+                        </span>
+                      </div>
+                    )}
+
+                    {selectedQuote.blockedByRecentRejection && (
+                      <div className="flex items-start gap-2 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                        <span>
+                          Proposta recusada nesta temporada: {selectedPro.name} encerrou conversas
+                          com a {school.shortName}. Nova abordagem liberada somente em{' '}
+                          <strong className="font-mono text-[#F7F5F0]">
+                            {selectedQuote.rejectionUnlocksYear ?? state.year + 1}
+                          </strong>
+                          .
+                        </span>
+                      </div>
+                    )}
+
                     {carnHireLocked && carnHireLockReason && (
                       <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
                         <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
@@ -1073,8 +1136,11 @@ export function MarketView({
                     <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-[#0B0E14] p-1 text-[11px]">
                       <button
                         type="button"
+                        disabled={Boolean(
+                          selectedQuote.blockedByExclusivity || selectedQuote.blockedByRecentRejection
+                        )}
                         onClick={() => setOfferBoostPct(0)}
-                        className={`rounded-md px-2 py-1.5 font-medium transition-colors cursor-pointer ${
+                        className={`rounded-md px-2 py-1.5 font-medium transition-colors disabled:opacity-40 cursor-pointer ${
                           offerBoostPct === 0
                             ? 'bg-[#1D2333] text-[#F7F5F0]'
                             : 'text-[#98A0B3] hover:text-[#F1EFEA]'
@@ -1084,8 +1150,11 @@ export function MarketView({
                       </button>
                       <button
                         type="button"
+                        disabled={Boolean(
+                          selectedQuote.blockedByExclusivity || selectedQuote.blockedByRecentRejection
+                        )}
                         onClick={() => setOfferBoostPct(18)}
-                        className={`rounded-md px-2 py-1.5 font-medium transition-colors cursor-pointer ${
+                        className={`rounded-md px-2 py-1.5 font-medium transition-colors disabled:opacity-40 cursor-pointer ${
                           offerBoostPct === 18
                             ? 'bg-[#D4AF37]/20 text-[#F2D675]'
                             : 'text-[#98A0B3] hover:text-[#F1EFEA]'
@@ -1099,8 +1168,11 @@ export function MarketView({
                       <span className="text-[#98A0B3]">Contrato</span>
                       <select
                         value={contractYears}
+                        disabled={Boolean(
+                          selectedQuote.blockedByExclusivity || selectedQuote.blockedByRecentRejection
+                        )}
                         onChange={(e) => setContractYears(Number(e.target.value))}
-                        className="rounded border border-[#252B3B] bg-[#0B0E14] px-2 py-1 text-xs text-[#F1EFEA]"
+                        className="rounded border border-[#252B3B] bg-[#0B0E14] px-2 py-1 text-xs text-[#F1EFEA] disabled:opacity-40"
                       >
                         <option value={1}>1 temporada</option>
                         <option value={2}>2 temporadas</option>
@@ -1110,24 +1182,36 @@ export function MarketView({
 
                     <button
                       type="button"
-                      disabled={isHireLocked || carnHireLocked || school.budget < selectedQuote.buyoutFee}
+                      disabled={
+                        isHireLocked ||
+                        carnHireLocked ||
+                        Boolean(selectedQuote.blockedByExclusivity) ||
+                        Boolean(selectedQuote.blockedByRecentRejection) ||
+                        school.budget < selectedQuote.buyoutFee
+                      }
                       onClick={() =>
                         onHire(school.id, selectedPro.id, contractYears, offerBoostPct)
                       }
                       className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#D4AF37] px-4 py-2.5 text-xs font-semibold text-[#090B10] hover:bg-[#E4C252] disabled:opacity-40 cursor-pointer"
                     >
                       <UserPlus className="h-3.5 w-3.5" />
-                      {carnHireLocked
-                        ? 'Contrato bloqueado até fim da apuração'
-                        : offerBoostPct > 0
-                          ? `Enviar Oferta Agressiva (${selectedQuote.acceptanceChance}%)`
-                          : `Enviar Proposta (${selectedQuote.acceptanceChance}% aceite)`}
+                      {selectedQuote.blockedByExclusivity
+                        ? `Exclusivo da ${selectedQuote.exclusiveSchoolName ?? 'escola de origem'}`
+                        : selectedQuote.blockedByRecentRejection
+                          ? `Negociação bloqueada até ${selectedQuote.rejectionUnlocksYear ?? state.year + 1}`
+                          : carnHireLocked
+                            ? 'Contrato bloqueado até fim da apuração'
+                            : offerBoostPct > 0
+                              ? `Enviar Oferta Agressiva (${selectedQuote.acceptanceChance}%)`
+                              : `Enviar Proposta (${selectedQuote.acceptanceChance}% aceite)`}
                     </button>
-                    {school.budget < selectedQuote.buyoutFee && (
-                      <p className="text-center text-[11px] text-red-400">
-                        Caixa insuficiente para pagar a multa rescisória.
-                      </p>
-                    )}
+                    {!selectedQuote.blockedByExclusivity &&
+                      !selectedQuote.blockedByRecentRejection &&
+                      school.budget < selectedQuote.buyoutFee && (
+                        <p className="text-center text-[11px] text-red-400">
+                          Caixa insuficiente para pagar a multa rescisória.
+                        </p>
+                      )}
                   </>
                 ) : null}
               </div>

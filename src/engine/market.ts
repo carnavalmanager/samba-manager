@@ -24,6 +24,13 @@ import {
 import { formatCurrency, formatTenths } from './scoring';
 import { computeSchoolBoardEffects } from './schoolBoard';
 import { calculateBaseSalary } from '../data/professionals';
+import {
+  deriveCareerStartYear,
+  isExclusiveAtHomeSchool,
+  isExclusiveToOtherSchool,
+  shouldProfessionalRetireByTenure,
+  spawnNextGenerationProfessional,
+} from './generationalLifecycle';
 
 export interface ContractDecisionFactor {
   label: string;
@@ -39,8 +46,12 @@ export interface NegotiationQuote {
   isFromRival: boolean;
   isReluctant: boolean;
   proReputation: number;
-  acceptanceChance: number; // 8..99%
+  acceptanceChance: number; // 0..99%
   blockedByLowReputation: boolean;
+  blockedByExclusivity?: boolean;
+  exclusiveSchoolName?: string;
+  blockedByRecentRejection?: boolean;
+  rejectionUnlocksYear?: number;
   marketInflationPct: number;
   competingInterestCount: number;
   offerBoostPct: number;
@@ -718,6 +729,8 @@ export function evaluateContractQuote(
     councils?: GameState['councils'];
     marketHeatIndex?: number;
     offerBoostPct?: number; // ex: 0 (pedida padrão) ou 18 (+18% oferta agressiva)
+    currentYear?: number;
+    rejectedStaffOffers?: Record<string, number>;
   }
 ): NegotiationQuote {
   const hasAffinity = pro.affinitySchoolIds.includes(targetSchool.id);
@@ -729,6 +742,76 @@ export function evaluateContractQuote(
   const marketHeatIndex = Math.max(0.92, Math.min(1.85, options?.marketHeatIndex ?? 1));
   const offerBoostPct = Math.max(0, Math.min(45, options?.offerBoostPct ?? 0));
   const competingInterestCount = Math.max(0, pro.competingInterestCount ?? 0);
+
+  // BLOQUEIO ABSOLUTO DE FIDELIDADE VITALÍCIA (ex.: Neguinho da Beija-Flor, Ernesto Teixeira)
+  if (isExclusiveToOtherSchool(pro, targetSchool.id)) {
+    const homeSchoolId = pro.exclusiveSchoolId ?? pro.schoolId ?? '';
+    const homeSchoolName = schools[homeSchoolId]?.shortName ?? 'sua escola do coração';
+    const proRep = getProfessionalReputation(pro);
+    return {
+      demandedSalary: pro.salary,
+      buyoutFee: 0,
+      totalUpfrontCost: pro.salary,
+      hasAffinity: false,
+      isFromRival,
+      isReluctant: true,
+      proReputation: proRep,
+      acceptanceChance: 0,
+      blockedByLowReputation: false,
+      blockedByExclusivity: true,
+      exclusiveSchoolName: homeSchoolName,
+      marketInflationPct: Math.round((marketHeatIndex - 1) * 100),
+      competingInterestCount: 0,
+      offerBoostPct,
+      factors: [
+        {
+          label: `Fidelidade exclusiva (${homeSchoolName})`,
+          impact: 'negative',
+          detail: `${pro.name} jamais canta em outra agremiação e só atuará pela ${homeSchoolName} até sua aposentadoria.`,
+        },
+      ],
+      reason: `Ídolo exclusivo da ${homeSchoolName}: não aceita propostas de outras escolas.`,
+    };
+  }
+
+  // BLOQUEIO DE 1 TEMPORADA APÓS RECUSA RECENTE (impede insistência no mesmo ano)
+  const rejectionKey = `${targetSchool.id}:${pro.id}`;
+  const rejectedInYear =
+    options?.currentYear !== undefined
+      ? options?.rejectedStaffOffers?.[rejectionKey]
+      : undefined;
+  if (
+    options?.currentYear !== undefined &&
+    rejectedInYear !== undefined &&
+    rejectedInYear >= options.currentYear
+  ) {
+    const unlockYear = options.currentYear + 1;
+    const proRep = getProfessionalReputation(pro);
+    return {
+      demandedSalary: pro.salary,
+      buyoutFee: 0,
+      totalUpfrontCost: pro.salary,
+      hasAffinity,
+      isFromRival,
+      isReluctant: true,
+      proReputation: proRep,
+      acceptanceChance: 0,
+      blockedByLowReputation: false,
+      blockedByRecentRejection: true,
+      rejectionUnlocksYear: unlockYear,
+      marketInflationPct: Math.round((marketHeatIndex - 1) * 100),
+      competingInterestCount,
+      offerBoostPct,
+      factors: [
+        {
+          label: `Proposta recusada em ${options.currentYear}`,
+          impact: 'negative',
+          detail: `${pro.name} já recusou oferta da ${targetSchool.shortName} nesta temporada e encerrou conversas até o Carnaval ${unlockYear}.`,
+        },
+      ],
+      reason: `Recusou proposta nesta temporada · novas conversas somente em ${unlockYear}.`,
+    };
+  }
 
   const targetDiv = options?.divisions?.[targetSchool.divisionId];
   const currentDiv = currentSchool && options?.divisions ? options.divisions[currentSchool.divisionId] : null;
@@ -1558,31 +1641,80 @@ export function runOffseasonMarketAI(
   nextMarketHeat: StaffMarketHeatState;
 } {
   const updatedPros: Record<string, Professional> = {};
+  const news: MarketNewsItem[] = [];
+  const poachOffers: StaffPoachOffer[] = [];
+  const decisions: AiStaffDecision[] = [];
+  let newGenSeq = 0;
+
   for (const [id, p] of Object.entries(professionals)) {
     const isPlayerAvatar =
       (protectedProId && id === protectedProId) || id === 'pro_player_carnavalesco';
     const nextAge = p.age + 1;
-    // Renovação geracional natural para jogo infinito: aposenta profissionais da IA muito idosos
-    // (nunca aposenta o personagem do jogador), deixando espaço para as novas safras de talentos.
-    if (!isPlayerAvatar) {
-      if (!p.schoolId && nextAge >= 76) {
-        continue;
+    const careerStartYear = deriveCareerStartYear(p.careerStartYear, p.age, year - 1, id);
+
+    // Ciclo geracional avançado: aposenta profissionais da IA com 60+ anos de atuação no Carnaval
+    // (ou data fixa, ex.: Neguinho da Beija-Flor após 10 temporadas) e gera novas gerações continuamente!
+    const retirementCheck = shouldProfessionalRetireByTenure(
+      { ...p, careerStartYear },
+      year,
+      Boolean(isPlayerAvatar)
+    );
+    if (retirementCheck.retire) {
+      const prevSchool = p.schoolId ? schools[p.schoolId] : null;
+      const prevDiv = prevSchool ? divisions[prevSchool.divisionId] : null;
+      if (prevSchool) {
+        decisions.push({
+          schoolId: prevSchool.id,
+          role: p.role,
+          action: 'expired',
+          proId: p.id,
+          proName: p.name,
+          reason: `Aposentadoria após ${retirementCheck.tenureYears} anos no Carnaval (${retirementCheck.reason}).`,
+        });
       }
-      if (p.schoolId && p.schoolId !== playerSchoolId) {
-        if (nextAge >= 88 || (nextAge >= 82 && Math.random() < 0.42)) {
-          continue;
-        }
+      if (
+        p.isHistorical ||
+        p.overall >= 82 ||
+        Boolean(p.fixedRetirementYear) ||
+        (prevDiv && prevDiv.tier <= 2) ||
+        (prevSchool && prevSchool.id === playerSchoolId)
+      ) {
+        news.push({
+          id: `news_retire_pro_${year}_${p.id}`,
+          year,
+          city: prevSchool?.city ?? p.cityOrigin,
+          type: 'release',
+          headline: `Aposentadoria no Carnaval: ${p.name} encerra carreira após ${retirementCheck.tenureYears} anos de samba`,
+          detail: prevSchool
+            ? `${STAFF_ROLE_LABELS[p.role]} se despede da ${prevSchool.shortName} (${retirementCheck.reason}), abrindo espaço para a nova geração.`
+            : `${STAFF_ROLE_LABELS[p.role]} encerra sua história no mundo do Carnaval e passa o bastão à nova safra de talentos.`,
+        });
       }
+      // Para cada profissional aposentado, nasce um talento da nova geração no mesmo segmento e cidade!
+      newGenSeq += 1;
+      const rookie = spawnNextGenerationProfessional({
+        role: p.role,
+        city: prevSchool?.city ?? p.cityOrigin,
+        nextYear: year,
+        sequence: newGenSeq,
+        targetOverall: p.overall,
+        retiredMentorName: p.name,
+      });
+      updatedPros[rookie.id] = rookie;
+      continue;
     }
-    updatedPros[id] = { ...p, age: nextAge, competingInterestCount: 0 };
+
+    updatedPros[id] = {
+      ...p,
+      age: nextAge,
+      careerStartYear,
+      competingInterestCount: 0,
+    };
   }
   const protectedCarnSchoolId =
     protectedSchoolId ??
     (protectedProId ? updatedPros[protectedProId]?.schoolId ?? null : null);
 
-  const news: MarketNewsItem[] = [];
-  const poachOffers: StaffPoachOffer[] = [];
-  const decisions: AiStaffDecision[] = [];
   const prevHeatIndex = previousMarketHeat?.inflationIndex ?? 1.0;
   let biddingWarsCount = 0;
   const roleHeatCounter: Partial<Record<StaffRole, number>> = {};
@@ -1592,19 +1724,45 @@ export function runOffseasonMarketAI(
   // Mapeia resultados completos da apuração anterior por escola (incluindo notas por quesito e incidentes)
   const fullResultMap = new Map<
     string,
-    { result: SchoolParadeResult; total: number; city: CityId }
+    { result: SchoolParadeResult; total: number; city: CityId; gapToChampTenths: number }
   >();
   if (previousResults) {
     for (const [divId, list] of Object.entries(previousResults)) {
       if (!list || list.length === 0) continue;
       const div = divisions[divId as DivisionId];
+      const champTenths = list[0]?.finalTotalTenths ?? 0;
       for (const r of list) {
         fullResultMap.set(r.schoolId, {
           result: r,
           total: list.length,
           city: div?.city ?? schools[r.schoolId]?.city ?? 'RJ',
+          gapToChampTenths: Math.max(0, champTenths - r.finalTotalTenths),
         });
       }
+    }
+  }
+
+  // Perfil de urgência pós-apuração para reforço intenso de segmentos por escola IA
+  type PostApuracaoUrgency =
+    | 'title_heartbreak'
+    | 'relegation_overhaul'
+    | 'promoted_fortify'
+    | 'underperformed'
+    | 'steady';
+  const schoolUrgencyMap = new Map<string, PostApuracaoUrgency>();
+  for (const s of Object.values(schools)) {
+    const info = fullResultMap.get(s.id);
+    const expRank = expectedRankBySchool.get(s.id) ?? Math.ceil((info?.total ?? 10) / 2);
+    if (relegatedSchoolIds.has(s.id) || (info && info.result.rank >= Math.max(2, info.total - 1))) {
+      schoolUrgencyMap.set(s.id, 'relegation_overhaul');
+    } else if (s.lastSeasonMovement === 'promoted') {
+      schoolUrgencyMap.set(s.id, 'promoted_fortify');
+    } else if (info && info.result.rank >= 2 && info.result.rank <= 3 && info.gapToChampTenths <= 12) {
+      schoolUrgencyMap.set(s.id, 'title_heartbreak');
+    } else if (info && info.result.rank - expRank >= 3) {
+      schoolUrgencyMap.set(s.id, 'underperformed');
+    } else {
+      schoolUrgencyMap.set(s.id, 'steady');
     }
   }
 
@@ -1618,6 +1776,17 @@ export function runOffseasonMarketAI(
     if (!pro.schoolId) continue;
     if (protectedProId && pro.id === protectedProId) {
       pro.contractYears = Math.max(1, pro.contractYears);
+      continue;
+    }
+    // Fidelidade vitalícia ao pavilhão (ex.: Neguinho da Beija-Flor, Ernesto Teixeira):
+    // nunca é dispensado, nunca pede rescisão e renova automaticamente até a aposentadoria!
+    if (isExclusiveAtHomeSchool(pro)) {
+      const yearsUntilFixed =
+        typeof pro.fixedRetirementYear === 'number'
+          ? Math.max(1, pro.fixedRetirementYear - year)
+          : Math.max(2, pro.contractYears);
+      pro.contractYears = yearsUntilFixed;
+      pro.lastDecisionSummary = `Fidelidade exclusiva ao pavilhão mantida para ${year}.`;
       continue;
     }
     // Se acabou de renovar contrato na janela pós-apuração da temporada encerrada, preserva o novo vínculo!
@@ -1778,6 +1947,23 @@ export function runOffseasonMarketAI(
       ) {
         fireChance += 0.38;
       }
+      const schoolUrgency = schoolUrgencyMap.get(school.id) ?? 'steady';
+      // REFORÇO INTENSO PÓS-APURAÇÃO:
+      // - Vice/3º que perdeu título por décimos troca cirurgicamente o segmento que perdeu nota!
+      // - Ameaçadas/rebaixadas fazem reformulação agressiva dos pontos fracos!
+      // - Recém-promovidas trocam segmentos cujo OVR ficou muito abaixo do novo grupo!
+      if (schoolUrgency === 'title_heartbreak' && segEval.avgTenthsLostPerQuesito >= 1.4 && !segEval.gabaritou) {
+        fireChance += 0.34;
+      } else if (schoolUrgency === 'relegation_overhaul' && segEval.verdict !== 'gabaritou' && segEval.verdict !== 'excelente') {
+        fireChance += 0.32;
+      } else if (schoolUrgency === 'underperformed' && segEval.avgTenthsLostPerQuesito >= 1.6) {
+        fireChance += 0.24;
+      } else if (schoolUrgency === 'promoted_fortify') {
+        const tierBaselineOvr = div.tier === 1 ? 82 : div.tier === 2 ? 73 : div.tier === 3 ? 64 : 56;
+        if (pro.overall <= tierBaselineOvr - 6 && !segEval.gabaritou) {
+          fireChance += 0.42;
+        }
+      }
       // Ídolo da escola tem blindagem parcial, e campeã/gabarito quase nunca demite
       if (hasAffinity) fireChance *= 0.50;
       if (segEval.gabaritou || prevRes?.status === 'champion') fireChance = 0;
@@ -1786,7 +1972,7 @@ export function runOffseasonMarketAI(
         fireChance *= 0.48;
       }
 
-      if (fireChance > 0 && Math.random() < clamp(fireChance, 0, 0.90)) {
+      if (fireChance > 0 && Math.random() < clamp(fireChance, 0, 0.94)) {
         const fireReason = segEval.incidentReason
           ? `Demitido após ${segEval.incidentReason} e ${segEval.quesitoNote} (${segEval.rank}º lugar).`
           : hadPresidentChange && (pro.role === 'carnavalesco' || pro.role === 'diretor_carnaval')
@@ -2044,13 +2230,24 @@ export function runOffseasonMarketAI(
       );
       if (current) continue;
 
+      const schoolUrgency = schoolUrgencyMap.get(school.id) ?? 'steady';
+      const urgencyBudgetLift =
+        schoolUrgency === 'relegation_overhaul'
+          ? 1.24
+          : schoolUrgency === 'title_heartbreak'
+            ? 1.22
+            : schoolUrgency === 'promoted_fortify'
+              ? 1.20
+              : schoolUrgency === 'underperformed'
+                ? 1.14
+                : 1.0;
       const baseRatio = isBigBuyer ? 0.27 : isComebackBuyer ? 0.25 : 0.18;
       const budgetMult =
-        school.budget > div.baseBudget * 0.55 || school.patronId || isBigBuyer || isComebackBuyer
+        (school.budget > div.baseBudget * 0.55 || school.patronId || isBigBuyer || isComebackBuyer
           ? 1.28
           : school.budget < 0
             ? 0.85
-            : 1.0;
+            : 1.0) * urgencyBudgetLift;
       const maxAffordable =
         Math.max(div.baseBudget, school.annualRevenue) *
         baseRatio *
@@ -2061,6 +2258,7 @@ export function runOffseasonMarketAI(
         .filter((p) => {
           if (p.schoolId !== null || p.role !== role) return false;
           if ((protectedProId && p.id === protectedProId) || p.id === 'pro_player_carnavalesco') return false;
+          if (isExclusiveToOtherSchool(p, school.id)) return false;
           if (dismissedBySchoolRole.has(`${school.id}:${p.id}`)) return false;
           if (isCarnavalescoBlockedByLowVisibility(p, school, div)) return false;
           const quote = evaluateContractQuote(p, school, schools, priceIndex, {
@@ -2069,6 +2267,7 @@ export function runOffseasonMarketAI(
             marketHeatIndex: prevHeatIndex,
           });
           // Segmentos famosos / de alto patamar recusam propostas de grupos inferiores se a escola não compensar
+          if (quote.blockedByExclusivity) return false;
           if (quote.blockedByLowReputation && div.tier >= 2) return false;
           if (quote.acceptanceChance < 26 && div.tier >= 2) return false;
           return quote.demandedSalary <= maxAffordable * 1.18;
@@ -2117,6 +2316,7 @@ export function runOffseasonMarketAI(
               p.role === role &&
               (!protectedProId || p.id !== protectedProId) &&
               p.id !== 'pro_player_carnavalesco' &&
+              !isExclusiveToOtherSchool(p, school.id) &&
               !isCarnavalescoBlockedByLowVisibility(p, school, div)
           )
           .sort((a, b) => a.salary - b.salary)[0] ??
@@ -2126,7 +2326,8 @@ export function runOffseasonMarketAI(
               p.schoolId === null &&
               p.role === role &&
               (!protectedProId || p.id !== protectedProId) &&
-              p.id !== 'pro_player_carnavalesco'
+              p.id !== 'pro_player_carnavalesco' &&
+              !isExclusiveToOtherSchool(p, school.id)
           )
           .sort((a, b) => a.salary - b.salary)[0];
 
@@ -2340,6 +2541,7 @@ export function runOffseasonMarketAI(
     const playerStars = Object.values(updatedPros)
       .filter((p) => {
         if (p.schoolId !== playerSchoolId || p.id === protectedProId || p.contractYears < 1) return false;
+        if (isExclusiveAtHomeSchool(p)) return false;
         // REGRA CONTRATUAL: carnavalesco com contrato vigente só pode sair após o fim da apuração ou término contratual
         if (p.role === 'carnavalesco' && p.contractYears >= 1) return false;
         const ev = segEvalByProId.get(p.id);
@@ -2445,17 +2647,32 @@ export function runOffseasonMarketAI(
     }
   }
 
-  // 3b) Assédio intenso e leilões IA → IA (até 18 batalhas incluindo gigantes pescando destaques de escolas menores!)
+  // 3b) Assédio intenso e leilões IA → IA (reforço agressivo pós-apuração: até 26 disputas priorizando escolas urgentes!)
+  const urgencyWeight = (sid: string): number => {
+    const u = schoolUrgencyMap.get(sid);
+    if (u === 'title_heartbreak') return 30;
+    if (u === 'relegation_overhaul') return 26;
+    if (u === 'promoted_fortify') return 24;
+    if (u === 'underperformed') return 16;
+    return 0;
+  };
+  const prioritizedBuyers = [...richBuyers].sort(
+    (a, b) => urgencyWeight(b.id) + b.prestige * 0.25 - (urgencyWeight(a.id) + a.prestige * 0.25)
+  );
   let aiPoachCount = 0;
-  for (const buyer of richBuyers) {
-    if (aiPoachCount >= 18) break;
-    if (Math.random() > 0.78) continue;
+  for (const buyer of prioritizedBuyers) {
+    if (aiPoachCount >= 26) break;
+    const buyerUrgency = schoolUrgencyMap.get(buyer.id) ?? 'steady';
+    const engageProb = buyerUrgency === 'steady' ? 0.76 : 0.94;
+    if (Math.random() > engageProb) continue;
     const buyerDiv = divisions[buyer.divisionId];
 
     const buyerSlots = ALL_STAFF_ROLES.map((role) => {
       const pro = Object.values(updatedPros).find((p) => p.schoolId === buyer.id && p.role === role);
       const ev = pro ? segEvalByProId.get(pro.id) : null;
-      const weakPriority = (pro?.overall ?? 60) + (ev ? ev.performanceScore * 0.25 : 0);
+      const weakPriority =
+        (pro?.overall ?? 60) +
+        (ev ? ev.performanceScore * 0.35 - ev.avgTenthsLostPerQuesito * 3.5 : 0);
       return { role, pro, ev, weakPriority };
     })
       .filter((slot) => {
@@ -2463,6 +2680,9 @@ export function runOffseasonMarketAI(
           return false;
         }
         if (slot.pro && ((protectedProId && slot.pro.id === protectedProId) || slot.pro.id === 'pro_player_carnavalesco')) {
+          return false;
+        }
+        if (slot.pro && isExclusiveAtHomeSchool(slot.pro)) {
           return false;
         }
         return true;
@@ -2476,6 +2696,7 @@ export function runOffseasonMarketAI(
       .filter((p) => {
         if (!p.schoolId || p.schoolId === buyer.id || p.schoolId === playerSchoolId) return false;
         if ((protectedProId && p.id === protectedProId) || p.id === 'pro_player_carnavalesco') return false;
+        if (isExclusiveToOtherSchool(p, buyer.id) || isExclusiveAtHomeSchool(p)) return false;
         if (p.role !== weakestSlot.role) return false;
         if (isCarnavalescoBlockedByLowVisibility(p, buyer, buyerDiv)) return false;
         const seller = schools[p.schoolId];
@@ -3131,6 +3352,9 @@ export function runMidSeasonMarketPressureAI(state: GameState): GameState {
         if (slot.curr && ((protectedProId && slot.curr.id === protectedProId) || slot.curr.id === 'pro_player_carnavalesco')) {
           return false;
         }
+        if (slot.curr && isExclusiveAtHomeSchool(slot.curr)) {
+          return false;
+        }
         // REGRA CONTRATUAL: durante a preparação, a escola NÃO pode dispensar/trocar seu carnavalesco sob contrato ativo
         if (slot.role === 'carnavalesco' && slot.curr && slot.curr.contractYears > 0) {
           return false;
@@ -3149,6 +3373,7 @@ export function runMidSeasonMarketPressureAI(state: GameState): GameState {
           if (!p.schoolId || p.schoolId === buyer.id || p.schoolId === playerSchoolId) return false;
           if (movedProIdsThisWindow.has(p.id)) return false;
           if (p.id === protectedProId || p.id === 'pro_player_carnavalesco' || p.role !== need.role) return false;
+          if (isExclusiveToOtherSchool(p, buyer.id) || isExclusiveAtHomeSchool(p)) return false;
           // REGRA CONTRATUAL: carnavalesco contratado só pode sair após o fim da apuração ou término contratual
           if (p.role === 'carnavalesco' && p.contractYears > 0) return false;
           if (isCarnavalescoBlockedByLowVisibility(p, buyer, buyerDiv)) return false;
@@ -3734,6 +3959,10 @@ export function processPostApuracaoAiSegmentChanges(state: GameState): GameState
     if (!pro.schoolId) continue;
     if (!nonCarnRoles.includes(pro.role)) continue;
     if (pro.id === protectedProId || pro.id === 'pro_player_carnavalesco') continue;
+    if (isExclusiveAtHomeSchool(pro)) {
+      pro.renewedInYear = state.year;
+      continue;
+    }
     if (pro.renewedInYear === state.year) continue;
 
     const school = state.schools[pro.schoolId];
@@ -4060,29 +4289,36 @@ export function processPostApuracaoAiSegmentChanges(state: GameState): GameState
 
   let postApuracaoPoaches = 0;
 
-  // 2a. Trocas proativas ambiciosas (até 10 escolas de elite/acesso 1 que fracassaram em um quesito buscam upgrade imediato)
+  // 2a. Reforço intenso pós-apuração (até 22 trocas proativas em escolas que perderam décimos decisivos na apuração!)
   let proactiveUpgrades = 0;
   for (const buyer of cpuSchoolsSorted) {
-    if (proactiveUpgrades >= 10) break;
+    if (proactiveUpgrades >= 22) break;
     const buyerDiv = state.divisions[buyer.divisionId];
-    if (!buyerDiv || buyerDiv.tier > 2) continue;
+    if (!buyerDiv || buyerDiv.tier > 3) continue;
     const buyerInfo = fullResultMap.get(buyer.id);
     if (!buyerInfo) continue;
-    if (buyerInfo.result.status === 'champion' || buyerInfo.result.rank <= 2) continue;
-    if (buyer.budget < 0 && !buyer.patronId) continue;
+    const isChampion = buyerInfo.result.status === 'champion';
+    const isRunnerUpOrTop3 = !isChampion && buyerInfo.result.rank <= 3;
+    const isRelegatedOrDanger =
+      buyerInfo.result.status === 'relegated' || buyerInfo.result.rank >= Math.max(2, buyerInfo.total - 2);
+    const isPromotedBuyer = buyerInfo.result.status === 'promoted';
+    if (isChampion) continue;
+    if (buyer.budget < 0 && !buyer.patronId && !isRelegatedOrDanger) continue;
 
-    // Identifica o segmento que mais perdeu décimos na apuração dessa escola
+    // Identifica os segmentos que mais perderam décimos na apuração dessa escola
     const weakSlots = ALL_STAFF_ROLES.map((role) => {
       if (role === 'carnavalesco' && protectedCarnSchoolId && buyer.id === protectedCarnSchoolId) {
         return null;
       }
       const curr = Object.values(nextPros).find((p) => p.schoolId === buyer.id && p.role === role);
       if (!curr) return null;
+      if (isExclusiveAtHomeSchool(curr)) return null;
       if (curr.renewedInYear === state.year) return null;
       if (curr.id === protectedProId || curr.id === 'pro_player_carnavalesco') return null;
       const ev = segEvalByProId.get(curr.id);
       if (!ev || ev.gabaritou || ev.verdict === 'excelente') return null;
-      if (ev.avgTenthsLostPerQuesito < 1.8 && ev.verdict !== 'pressionado' && ev.verdict !== 'critico') {
+      const tenthsThreshold = isRunnerUpOrTop3 ? 1.1 : isRelegatedOrDanger || isPromotedBuyer ? 1.3 : 1.6;
+      if (ev.avgTenthsLostPerQuesito < tenthsThreshold && ev.verdict !== 'pressionado' && ev.verdict !== 'critico') {
         return null;
       }
       return { role, curr, ev };
@@ -4091,7 +4327,8 @@ export function processPostApuracaoAiSegmentChanges(state: GameState): GameState
       .sort((a, b) => a.ev.performanceScore - b.ev.performanceScore);
 
     const weakest = weakSlots[0];
-    if (!weakest || Math.random() > 0.48) continue;
+    const upgradeChance = isRunnerUpOrTop3 || isRelegatedOrDanger || isPromotedBuyer ? 0.80 : 0.62;
+    if (!weakest || Math.random() > upgradeChance) continue;
 
     // Procura destaque em escola menor (que gabaritou ou foi excelente) ou agente livre superior
     const target = Object.values(nextPros)
@@ -4100,6 +4337,7 @@ export function processPostApuracaoAiSegmentChanges(state: GameState): GameState
         if (p.id === weakest.curr.id || p.id === protectedProId || p.id === 'pro_player_carnavalesco') {
           return false;
         }
+        if (isExclusiveToOtherSchool(p, buyer.id) || isExclusiveAtHomeSchool(p)) return false;
         if (p.schoolId === buyer.id || p.schoolId === playerPresSchoolId) return false;
         if (p.renewedInYear === state.year) return false;
         if (dismissedBySchoolPro.has(`${buyer.id}:${p.id}`)) return false;
@@ -4228,6 +4466,7 @@ export function processPostApuracaoAiSegmentChanges(state: GameState): GameState
               if (p.role !== role) return false;
               if (p.renewedInYear === state.year) return false;
               if (p.id === protectedProId || p.id === 'pro_player_carnavalesco') return false;
+              if (isExclusiveToOtherSchool(p, school.id) || isExclusiveAtHomeSchool(p)) return false;
               if (isCarnavalescoBlockedByLowVisibility(p, school, div)) return false;
               const seller = state.schools[p.schoolId];
               const sellerDiv = seller ? state.divisions[seller.divisionId] : undefined;
@@ -4304,6 +4543,7 @@ export function processPostApuracaoAiSegmentChanges(state: GameState): GameState
           .filter((p) => {
             if (p.schoolId !== null || p.role !== role) return false;
             if (p.id === protectedProId || p.id === 'pro_player_carnavalesco') return false;
+            if (isExclusiveToOtherSchool(p, school.id)) return false;
             if (dismissedBySchoolPro.has(`${school.id}:${p.id}`)) return false;
             if (isCarnavalescoBlockedByLowVisibility(p, school, div)) return false;
             const quote = evaluateContractQuote(p, school, state.schools, priceIndex, {
@@ -4311,6 +4551,7 @@ export function processPostApuracaoAiSegmentChanges(state: GameState): GameState
               councils: state.councils,
               marketHeatIndex: prevHeatIndex,
             });
+            if (quote.blockedByExclusivity) return false;
             if (quote.blockedByLowReputation && div.tier >= 2) return false;
             if (quote.acceptanceChance < 24 && div.tier >= 2) return false;
             return quote.demandedSalary <= maxAffordable * 1.18;
@@ -4344,6 +4585,7 @@ export function processPostApuracaoAiSegmentChanges(state: GameState): GameState
                 p.role === role &&
                 p.id !== protectedProId &&
                 p.id !== 'pro_player_carnavalesco' &&
+                !isExclusiveToOtherSchool(p, school.id) &&
                 !dismissedBySchoolPro.has(`${school.id}:${p.id}`)
             )
             .sort((a, b) => {

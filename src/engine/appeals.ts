@@ -36,6 +36,7 @@ import {
 import { getAltaCupulaProtectedSchoolIds } from './altaCupula';
 import { formatCurrency, formatTenths, rankDivisionResults } from './scoring';
 import { syncCarnavalescosHistoryForDivision } from './carnavalescoHistory';
+import { createPlenarySpeechSession, generateUniquePlenarySpeech } from './plenarySpeeches';
 
 /** Tipos de recurso válidos nas plenárias (impugnação de notas de jurados foi extinta). */
 export const ACTIVE_APPEAL_TYPES: AppealType[] = [
@@ -1259,6 +1260,8 @@ export function voteLeagueAppealPlenary(
     canPlayerActInDivision(state, div.id);
 
   const ballots: AppealBallot[] = [];
+  const appealSpeechSession = createPlenarySpeechSession(state.usedPlenarySpeechHashes);
+  const appealSpeechHashes: string[] = [];
   let votesFor = 0;
   let votesAgainst = 0;
   let abstentions = 0;
@@ -1487,14 +1490,28 @@ export function voteLeagueAppealPlenary(
       votesAgainst += 1;
     }
 
-    const reasonText =
-      reasons.length > 0
-        ? reasons.slice(0, 2).join(' · ')
-        : vote === 'for'
-          ? 'Solidariedade institucional do grupo.'
-          : vote === 'abstain'
-            ? 'Preferiu neutralidade na plenária.'
-            : 'Defesa da manutenção do resultado das urnas.';
+    const uniqueSpeech = generateUniquePlenarySpeech(
+      {
+        scenario:
+          targetAppeal.type === 'virada_de_mesa'
+            ? vote === 'for'
+              ? 'virada_for'
+              : 'virada_against'
+            : vote === 'for'
+              ? 'appeal_for'
+              : 'appeal_against',
+        school: voter,
+        division: div,
+        year: state.year,
+        proposerName: appellant.shortName,
+        vote,
+        relation,
+        salt: `appeal_${targetAppeal.id}_${voter.id}_${vote}`,
+      },
+      appealSpeechSession
+    );
+    appealSpeechHashes.push(uniqueSpeech.hash);
+    const contextHint = reasons.length > 0 ? ` (${reasons.slice(0, 2).join(' · ')})` : '';
 
     ballots.push({
       schoolId: voter.id,
@@ -1502,7 +1519,7 @@ export function voteLeagueAppealPlenary(
       presidentName: getSchoolPresidentName(voter),
       relation,
       vote,
-      reason: reasonText.charAt(0).toUpperCase() + reasonText.slice(1) + '.',
+      reason: `${uniqueSpeech.text}${contextHint}`,
     });
   }
 
@@ -1775,6 +1792,10 @@ export function voteLeagueAppealPlenary(
   return {
     nextState: {
       ...postAppealState,
+      usedPlenarySpeechHashes: [
+        ...appealSpeechHashes,
+        ...(postAppealState.usedPlenarySpeechHashes ?? []),
+      ].slice(0, 600),
       appeals: pruneLeagueAppeals(
         appeals.map((a) => (a.id === appealId ? resolvedAppeal : a)),
         state.year,

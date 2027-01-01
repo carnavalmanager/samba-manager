@@ -172,6 +172,10 @@ import {
   updateCarnavalescoBarracaoPlan,
 } from './engine/career';
 import {
+  ensureGenerationalMetadata,
+  isExclusiveAtHomeSchool,
+} from './engine/generationalLifecycle';
+import {
   type PresidentDiplomacyAction,
   canPlayerActInDivision,
   getPlayerSchoolElectionCooldown,
@@ -648,6 +652,14 @@ export default function App() {
         mergedProfessionals[pId] = structuredClone(basePro);
       }
     }
+    const isLegacyPreGenerationalSave =
+      raw.rejectedStaffOffers === undefined && raw.aiDiplomacyLog === undefined;
+    if (isLegacyPreGenerationalSave && !mergedProfessionals.pro_neguinho && base.professionals.pro_neguinho) {
+      mergedProfessionals.pro_neguinho = {
+        ...structuredClone(base.professionals.pro_neguinho),
+        fixedRetirementYear: undefined,
+      };
+    }
 
     const cleanedCurrentResults: GameState['currentResults'] = {};
     for (const [divId, results] of Object.entries(raw.currentResults ?? {})) {
@@ -760,8 +772,16 @@ export default function App() {
       })
     );
 
-    return {
+    return ensureGenerationalMetadata({
       ...withAcademiesAndGen,
+      rejectedStaffOffers:
+        raw.rejectedStaffOffers && typeof raw.rejectedStaffOffers === 'object'
+          ? raw.rejectedStaffOffers
+          : {},
+      aiDiplomacyLog: Array.isArray(raw.aiDiplomacyLog) ? raw.aiDiplomacyLog : [],
+      usedPlenarySpeechHashes: Array.isArray(raw.usedPlenarySpeechHashes)
+        ? raw.usedPlenarySpeechHashes
+        : [],
       appeals: pruneLeagueAppeals(
         normalizedBase.appeals,
         normalizedBase.year,
@@ -774,7 +794,7 @@ export default function App() {
         normalizedBase.week,
         normalizedBase.phase
       ),
-    };
+    });
   }, []);
 
   // Carrega progresso salvo (IndexedDB / LocalStorage) e sincroniza lista de slots
@@ -1472,14 +1492,36 @@ export default function App() {
         councils: state.councils,
         marketHeatIndex: marketHeat.inflationIndex,
         offerBoostPct,
+        currentYear: state.year,
+        rejectedStaffOffers: state.rejectedStaffOffers,
       }
     );
+    if (preQuote.blockedByExclusivity) {
+      notify(
+        `${targetPro.name} tem fidelidade vitalícia exclusiva à ${preQuote.exclusiveSchoolName ?? 'sua escola de origem'} e jamais canta em outra agremiação.`
+      );
+      return;
+    }
+    if (preQuote.blockedByRecentRejection) {
+      notify(
+        `${targetPro.name} já recusou uma proposta da ${targetSchool.shortName} nesta temporada. Novas propostas serão liberadas em ${preQuote.rejectionUnlocksYear ?? state.year + 1}.`
+      );
+      return;
+    }
     if (preQuote.acceptanceChance < 100) {
       const roll = Math.random() * 100;
       if (roll > preQuote.acceptanceChance) {
+        const offerKey = `${schoolId}:${proId}`;
+        setState((prev) => ({
+          ...prev,
+          rejectedStaffOffers: {
+            ...(prev.rejectedStaffOffers ?? {}),
+            [offerKey]: prev.year,
+          },
+        }));
         const topNeg = preQuote.factors.find((f) => f.impact === 'negative');
         notify(
-          `${targetPro.name} (rep. ${preQuote.proReputation}) recusou a proposta da ${targetSchool.shortName} (chance ${preQuote.acceptanceChance}%). ${topNeg ? topNeg.detail : 'Tente oferta agressiva (+18%) ou eleve a reputação da escola.'}`
+          `${targetPro.name} (rep. ${preQuote.proReputation}) recusou a proposta da ${targetSchool.shortName} e encerrou negociações até ${state.year + 1}. ${topNeg ? topNeg.detail : ''}`.trim()
         );
         return;
       }
@@ -1494,13 +1536,19 @@ export default function App() {
         councils: prev.councils,
         marketHeatIndex: prevHeat.inflationIndex,
         offerBoostPct,
+        currentYear: prev.year,
+        rejectedStaffOffers: prev.rejectedStaffOffers,
       });
+      if (quote.blockedByExclusivity || quote.blockedByRecentRejection) return prev;
       const nextPros = { ...prev.professionals };
 
-      // Libera titular atual do mesmo cargo
+      // Libera titular atual do mesmo cargo (protegendo ídolos exclusivos em sua própria escola)
       let previousName: string | undefined;
       for (const existing of Object.values(nextPros)) {
         if (existing.schoolId === schoolId && existing.role === pro.role) {
+          if (isExclusiveAtHomeSchool(existing)) {
+            return prev;
+          }
           previousName = existing.name;
           nextPros[existing.id] = { ...existing, schoolId: null, contractYears: 0 };
         }
@@ -1595,6 +1643,12 @@ export default function App() {
     const pro = state.professionals[proId];
     const school = state.schools[schoolId];
     if (!pro || !school || pro.schoolId !== schoolId) return;
+    if (isExclusiveAtHomeSchool(pro)) {
+      notify(
+        `${pro.name} é ídolo vitalício exclusivo da ${school.shortName} e permanece no microfone oficial até sua aposentadoria.`
+      );
+      return;
+    }
     if (pro.role === 'carnavalesco') {
       const leaveCheck = canCarnavalescoLeaveSchool(state, pro);
       if (!leaveCheck.allowed) {

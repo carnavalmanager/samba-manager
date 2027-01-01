@@ -27,6 +27,11 @@ import {
 } from '../types/carnaval';
 import { getThreatenedBigSchools, toggleViradaDeMesa } from './season';
 import {
+  PlenarySpeechScenario,
+  createPlenarySpeechSession,
+  generateUniquePlenarySpeech,
+} from './plenarySpeeches';
+import {
   canPlayerActInDivision,
   canPlayerActInLeague,
   canSchoolNominateLeaguePresident,
@@ -1062,6 +1067,8 @@ export function holdViradaDeMesaPlenary(
   if (voters.length === 0) return { nextState: state, voteRecord: null };
 
   const ballots: LeaguePlenaryBallot[] = [];
+  const viradaSpeechSession = createPlenarySpeechSession(state.usedPlenarySpeechHashes);
+  const viradaSpeechHashes: string[] = [];
   const alliedCoalitionNames: string[] = [];
   let holdingBlocVotes = 0;
   let holdingCouncilFor = 0;
@@ -1277,6 +1284,35 @@ export function holdViradaDeMesaPlenary(
     }
     if (isTop) topPresidentVote = vote;
 
+    let finalReason = reason;
+    if (!isPlayerMember && !(state.directorMode && isTop && playerVote)) {
+      const uniqueSpeech = generateUniquePlenarySpeech(
+        {
+          scenario: vote === 'for' ? 'virada_for' : 'virada_against',
+          school: member,
+          division: div,
+          year: state.year,
+          proposerName: threatened[0]?.shortName,
+          vote,
+          salt: `virada_${divisionId}_${member.id}_${vote}`,
+        },
+        viradaSpeechSession
+      );
+      viradaSpeechHashes.push(uniqueSpeech.hash);
+      const tacticalTag = isSelfThreatened
+        ? '[Defesa Própria]'
+        : holdingBacksOffForMp
+          ? `[Alerta ${mpRisk.prosecutorShort}]`
+          : isHoldingMember && (holdingPlan.mobilized || isNonHoldingViradaRequest)
+            ? `[${holdingPlan.codename}]`
+            : alliedTarget && vote === 'for'
+              ? `[Coirmã Aliada]`
+              : isRivalThreatened
+                ? '[Rivalidade]'
+                : '';
+      finalReason = tacticalTag ? `${tacticalTag} ${uniqueSpeech.text}` : uniqueSpeech.text;
+    }
+
     ballots.push({
       schoolId: member.id,
       schoolName: member.shortName,
@@ -1285,7 +1321,7 @@ export function holdViradaDeMesaPlenary(
       isTopPresident: isTop,
       isCouncilor: isHoldingMember || isCouncilor,
       isHoldingMember,
-      reason,
+      reason: finalReason,
     });
   }
 
@@ -1384,6 +1420,10 @@ export function holdViradaDeMesaPlenary(
 
   let nextState: GameState = {
     ...afterDecision,
+    usedPlenarySpeechHashes: [
+      ...viradaSpeechHashes,
+      ...(afterDecision.usedPlenarySpeechHashes ?? []),
+    ].slice(0, 600),
     councils: {
       ...afterDecision.councils!,
       [leagueId]: {
@@ -1865,81 +1905,71 @@ export function buildRegulationManifestations(
 
   const picked = sorted.slice(0, Math.min(4, sorted.length));
   const proposerName = proposerSchoolId ? state.schools[proposerSchoolId]?.shortName : 'a plenária';
+  const speechSession = createPlenarySpeechSession(state.usedPlenarySpeechHashes);
 
   return picked.map(({ school, tag }, idx) => {
     const pres = getSchoolPresidentName(school);
     let stance: RegulationManifestation['stance'] = 'concern';
-    let statement: string;
-
-    const sizeDelta = proposed.targetSchoolCount - current.targetSchoolCount;
-    const isFreeSizeJump = Math.abs(sizeDelta) >= 2;
+    let scenario: PlenarySpeechScenario = 'regulation_general';
 
     if (fewerSchools) {
       stance = 'protest';
-      statement = isFreeSizeJump
-        ? `"Cortar livremente o ${div.shortName} em ${Math.abs(sizeDelta)} vagas (para ${proposed.targetSchoolCount} escolas) abre uma degola na tabela e ameaça quem tem menos estrutura!"`
-        : `"Reduzir gradualmente o ${div.shortName} para ${proposed.targetSchoolCount} escolas aumenta a pressão de corte sobre quem tem menos estrutura!"`;
+      scenario = 'regulation_expansion';
     } else if (moreSchools) {
       stance = 'support';
-      statement = isFreeSizeJump
-        ? `"Ampliar livremente o ${div.shortName} em +${sizeDelta} vagas (para ${proposed.targetSchoolCount} escolas) oxigena o grupo e dá respiro competitivo às coirmãs!"`
-        : `"Ampliar gradualmente o ${div.shortName} para ${proposed.targetSchoolCount} escolas fortalece o grupo sem interferir nas demais divisões."`;
+      scenario = 'regulation_expansion';
     } else if (moreRelegation && (idx % 2 === 0 || !morePromotion)) {
       stance = 'protest';
-      const opts = [
-        `"Aumentar o descenso para ${proposed.relegationCount} vagas sufoca quem tem menos recursos. Não podemos pagar a conta das maiores!"`,
-        `"Com nosso orçamento atual, abrir mais uma vaga de queda cria uma barreira injusta para as escolas de comunidade."`,
-        `"Protesto formal da ${school.shortName}: subir o rebaixamento joga todo o risco sobre quem acabou de se estruturar no ${div.shortName}."`,
-      ];
-      statement = opts[hashStr(`${school.id}-rel-${proposed.relegationCount}`) % opts.length];
+      scenario = 'regulation_relegation_up';
     } else if (morePromotion) {
       stance = 'support';
-      const opts = [
-        `"Com a caixinha em dia, abrir ${proposed.promotionCount} vagas de acesso valoriza a disputa e dá horizonte real às escolas que crescem na pista!"`,
-        `"A ${school.shortName} apoia ampliar o acesso para ${proposed.promotionCount} escolas: o ${div.shortName} precisa premiar mais projetos competitivos."`,
-        `"Mais acesso (${proposed.promotionCount} vagas) aquece patrocínios, quadras e imprensa — é excelente para toda a divisão."`,
-      ];
-      statement = opts[hashStr(`${school.id}-prom-${proposed.promotionCount}`) % opts.length];
+      scenario = 'regulation_promotion_up';
     } else if (lessPromotion) {
       stance = 'protest';
-      const opts = [
-        `"Fechar o acesso para ${proposed.promotionCount} vaga(s) congela o grupo e desestimula quem investe pesado para subir!"`,
-        `"Reduzir o acesso agora concentra o sonho da elite nas mesmas gigantes de sempre. A ${school.shortName} protesta!"`,
-      ];
-      statement = opts[hashStr(`${school.id}-lprom-${proposed.promotionCount}`) % opts.length];
+      scenario = 'regulation_promotion_down';
     } else if (losesDraw) {
       stance = 'protest';
-      statement =
-        tag === 'Recém-promovida'
-          ? `"A ordem por classificação não vale para quem subiu — seremos obrigadas a abrir o desfile em 1º lugar sem chance no sorteio!"`
-          : `"Trocar o sorteio pela classificação anterior fixa quem subiu abrindo em 1º e empurra as menores para longe do horário nobre."`;
+      scenario = 'regulation_draw';
     } else if (removesDiscard) {
       stance = 'concern';
-      statement = `"Tirar o descarte deixa qualquer nota isolada derrubar uma escola com menos margem de erro. Pedimos cautela na plenária."`;
-    } else if (moreJudges) {
+      scenario = 'regulation_discard';
+    } else if (moreJudges || fewerJudges) {
       stance = 'concern';
-      statement = `"Subir para ${proposed.judgeCount} jurados aumenta o custo operacional da liga. Quem garante que isso não vai pesar na caixinha?"`;
+      scenario = 'regulation_judges';
     } else if (fewerNights) {
       stance = 'concern';
-      statement = `"Espremer o desfile em ${proposed.paradeNights} noite(s) piora o horário das escolas de menor expressão e encarece a logística."`;
+      scenario = 'regulation_schedule';
     } else if (lessRelegation) {
       stance = 'support';
-      statement = `"Reduzir o descenso para ${proposed.relegationCount} vaga(s) protege o planejamento de longo prazo das escolas em reconstrução."`;
-    } else if (gainsDraw || moreNights) {
+      scenario = 'regulation_relegation_down';
+    } else if (gainsDraw) {
       stance = 'support';
-      statement = gainsDraw
-        ? `"O retorno do sorteio devolve equilíbrio e chance real de bom horário para as escolas menores do ${div.shortName}."`
-        : `"Distribuir em ${proposed.paradeNights} noites valoriza o espetáculo e alivia a pressão de pista das coirmãs menores."`;
-    } else if (fewerJudges) {
-      stance = 'concern';
-      statement = `"Menos jurados (${proposed.judgeCount}) reduz custos, mas aumenta o peso de cada cabine para quem briga ponto a ponto contra a queda."`;
+      scenario = 'regulation_draw';
+    } else if (moreNights) {
+      stance = 'support';
+      scenario = 'regulation_schedule';
     } else if (orderChanged) {
       stance = 'concern';
-      statement = `"Mudar a ordem de leitura e desempate proposta por ${proposerName} pode favorecer quesitos de maior investimento financeiro."`;
-    } else {
-      stance = 'concern';
-      statement = `"Pedimos que ${proposerName} ouça todas as escolas de menor porte antes de homologar qualquer ajuste no ${div.shortName}."`;
+      scenario = 'regulation_draw';
     }
+
+    const generated = generateUniquePlenarySpeech(
+      {
+        scenario,
+        school,
+        division: div,
+        year: state.year,
+        proposerName,
+        targetSchoolCount: proposed.targetSchoolCount,
+        relegationCount: proposed.relegationCount,
+        promotionCount: proposed.promotionCount,
+        judgeCount: proposed.judgeCount,
+        paradeNights: proposed.paradeNights,
+        vote: stance === 'support' ? 'for' : stance === 'protest' ? 'against' : 'abstain',
+        salt: `manifest_${divisionId}_${idx}_${tag}`,
+      },
+      speechSession
+    );
 
     return {
       schoolId: school.id,
@@ -1947,7 +1977,7 @@ export function buildRegulationManifestations(
       presidentName: pres,
       profileTag: tag,
       stance,
-      statement,
+      statement: generated.text,
     };
   });
 }
@@ -2170,6 +2200,8 @@ export function holdRegulationPlenary(
   const survivalProtectedSet = new Set(survivalPressure.protectedIds);
 
   const ballots: LeaguePlenaryBallot[] = [];
+  const regSpeechSession = createPlenarySpeechSession(state.usedPlenarySpeechHashes);
+  const regSpeechHashes: string[] = [];
   let votesFor = 0;
   let votesAgainst = 0;
   let abstentions = 0;
@@ -2472,6 +2504,65 @@ export function holdRegulationPlenary(
       topPresidentVote = vote;
     }
 
+    let finalReason = reason;
+    if (!isPlayerVoter) {
+      const isSurvivalVoter =
+        survivalPressure.mobilized && !survivalProtectedSet.has(voter.id) && (moreSchools || lessRelegation);
+      const scenario: PlenarySpeechScenario = isSurvivalVoter
+        ? 'regulation_survival_bloc'
+        : moreSchools || fewerSchools
+          ? 'regulation_expansion'
+          : moreRelegation
+            ? 'regulation_relegation_up'
+            : lessRelegation
+              ? 'regulation_relegation_down'
+              : morePromotion
+                ? 'regulation_promotion_up'
+                : lessPromotion
+                  ? 'regulation_promotion_down'
+                  : moreJudges || sanitizedProposed.judgeCount < current.judgeCount
+                    ? 'regulation_judges'
+                    : removesDiscard || sanitizedProposed.discardRule !== current.discardRule
+                      ? 'regulation_discard'
+                      : fewerNights || sanitizedProposed.paradeNights > current.paradeNights
+                        ? 'regulation_schedule'
+                        : losesDraw || gainsDraw || tiebreakerChanged
+                          ? 'regulation_draw'
+                          : 'regulation_general';
+
+      const uniqueSpeech = generateUniquePlenarySpeech(
+        {
+          scenario,
+          school: voter,
+          division: div,
+          year: state.year,
+          proposerName: proposerSchool?.shortName,
+          targetSchoolCount: sanitizedProposed.targetSchoolCount,
+          relegationCount: sanitizedProposed.relegationCount,
+          promotionCount: sanitizedProposed.promotionCount,
+          judgeCount: sanitizedProposed.judgeCount,
+          paradeNights: sanitizedProposed.paradeNights,
+          shieldProtectedCount: survivalPressure.shieldProtectedCount,
+          compressedOddsPct: survivalPressure.compressedRelegationOddsPct,
+          vote,
+          relation,
+          salt: `reg_${divisionId}_${voter.id}_${vote}`,
+        },
+        regSpeechSession
+      );
+      regSpeechHashes.push(uniqueSpeech.hash);
+      const prefixTag = isProposer
+        ? '[Proponente]'
+        : isSurvivalVoter
+          ? '[Bloco de Sobrevivência]'
+          : relation >= 72
+            ? `[Aliada · ${relation}/100]`
+            : isRivalOfProposer
+              ? '[Rivalidade]'
+              : '';
+      finalReason = prefixTag ? `${prefixTag} ${uniqueSpeech.text}` : uniqueSpeech.text;
+    }
+
     ballots.push({
       schoolId: voter.id,
       schoolName: voter.shortName,
@@ -2480,7 +2571,7 @@ export function holdRegulationPlenary(
       isTopPresident: isTop,
       isCouncilor,
       profileTag,
-      reason,
+      reason: finalReason,
     });
   }
 
@@ -2638,6 +2729,10 @@ export function holdRegulationPlenary(
     ...state,
     divisions: nextDivisions,
     currentResults: nextCurrentResults,
+    usedPlenarySpeechHashes: [
+      ...regSpeechHashes,
+      ...(state.usedPlenarySpeechHashes ?? []),
+    ].slice(0, 600),
     councils: {
       ...state.councils!,
       [leagueId]: {

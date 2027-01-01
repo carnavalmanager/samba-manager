@@ -118,6 +118,12 @@ import {
   syncPlayerCarnavalescoOwnership,
 } from './career';
 import {
+  ensureGenerationalMetadata,
+  processPatronGenerationalRetirements,
+  processPresidentGenerationalRetirements,
+} from './generationalLifecycle';
+import { runAdvancedAiToAiDiplomacy } from './aiDiplomacy';
+import {
   ensureCarnavalescoHistoriesState,
   recordAllCarnavalescosSeasonHistory,
 } from './carnavalescoHistory';
@@ -1255,13 +1261,15 @@ export function createInitialGameState(): GameState {
     lastSavedAt: new Date().toISOString(),
   };
 
-  const initialized = ensureCarnavalescoGenerationState(
-    ensureMspbAcademiesState(
-      ensureCarnavalescoHistoriesState(
-        syncAllSchoolsAlegoriasByCarnavalesco(
-          seedInitialAiQuadraDynamics(
-            ensureEconomyState(
-              ensurePatronsState(ensureSchoolsFinanceState(ensureCouncilsState(ensureDivisionFundsState(raw))))
+  const initialized = ensureGenerationalMetadata(
+    ensureCarnavalescoGenerationState(
+      ensureMspbAcademiesState(
+        ensureCarnavalescoHistoriesState(
+          syncAllSchoolsAlegoriasByCarnavalesco(
+            seedInitialAiQuadraDynamics(
+              ensureEconomyState(
+                ensurePatronsState(ensureSchoolsFinanceState(ensureCouncilsState(ensureDivisionFundsState(raw))))
+              )
             )
           )
         )
@@ -2315,6 +2323,26 @@ export function advanceToNextSeason(state: GameState): GameState {
   const newPresidentSchoolIds = new Set<string>();
   const defeatedPresidentBySchool = new Map<string, DefeatedPresidentSeatInput>();
 
+  // 2c-0. Ciclo geracional de aposentadoria de presidentes IA com 60+ anos de atuação no Carnaval
+  // (nunca aposenta o personagem do jogador; novas gerações assumem e o ciclo se renova)
+  const presRetireRes = processPresidentGenerationalRetirements({
+    schools,
+    divisions,
+    nextYear,
+    playerSchoolId: state.playerSchoolId,
+    playerInCouncilOpposition,
+    playerRole: state.playerRole,
+  });
+  for (const sid of presRetireRes.retiredSchoolIds) {
+    newPresidentSchoolIds.add(sid);
+  }
+  if (presRetireRes.news.length > 0) {
+    movementNews.push(...presRetireRes.news);
+  }
+  if (presRetireRes.changeEvents.length > 0) {
+    changeEvents.push(...presRetireRes.changeEvents);
+  }
+
   for (const s of Object.values(schools)) {
     if (isPlayerPresident && s.id === state.playerSchoolId) {
       if (state.presidency) {
@@ -2851,7 +2879,7 @@ export function advanceToNextSeason(state: GameState): GameState {
     nextEconomy
   );
 
-  // 6e. Repasse anual dos contraventores (IA) baseado na influência comunitária e inflação
+  // 6e. Repasse anual dos contraventores (IA) + aposentadoria geracional (60+ anos no Carnaval) e novos patronos
   const patronRoll = rolloverPatronsForNextSeason(
     state.patrons,
     financeRoll.schools,
@@ -2859,9 +2887,31 @@ export function advanceToNextSeason(state: GameState): GameState {
     nextYear,
     nextEconomy.patronMultiplier
   );
+  const patronGenRoll = processPatronGenerationalRetirements({
+    patrons: patronRoll.patrons,
+    schools: patronRoll.schools,
+    divisions,
+    nextYear,
+  });
+  if (patronGenRoll.news.length > 0) {
+    movementNews.push(...patronGenRoll.news);
+  }
 
-  // 6f. Diplomacia dinâmica da IA (fortalecimento/oscilação de blocos entre escolas)
-  const diplomacySchools = driftAiDiplomacy(patronRoll.schools);
+  // 6f. Diplomacia autônoma super avançada entre escolas controladas pela IA (IA <-> IA)
+  const driftedSchools = driftAiDiplomacy(patronGenRoll.schools);
+  const aiDiplomacyRoll = runAdvancedAiToAiDiplomacy({
+    state,
+    schools: driftedSchools,
+    divisions,
+    resultsByDiv: state.currentResults,
+    newPresidentSchoolIds,
+    year: nextYear,
+    playerSchoolId: state.playerSchoolId,
+  });
+  const diplomacySchools = aiDiplomacyRoll.schools;
+  if (aiDiplomacyRoll.news.length > 0) {
+    movementNews.push(...aiDiplomacyRoll.news);
+  }
 
   const playerSchool = state.playerSchoolId ? diplomacySchools[state.playerSchoolId] : null;
 
@@ -2936,13 +2986,15 @@ export function advanceToNextSeason(state: GameState): GameState {
     broadcastContracts: broadcastRoll.nextBroadcastContracts,
     terminatedBroadcastContracts: broadcastRoll.terminatedBroadcastContracts,
     paradeDrawEvents: {},
-    patrons: patronRoll.patrons,
+    patrons: patronGenRoll.patrons,
     patronInvites: (state.patronInvites ?? []).filter((i) => i.year >= nextYear - 1),
     schools: diplomacySchools,
     professionals: repUpdatedPros,
     economy: nextEconomy,
     staffPoachOffers: poachOffers,
     staffMarketHeat: nextMarketHeat,
+    rejectedStaffOffers: {},
+    aiDiplomacyLog: [...aiDiplomacyRoll.events, ...(state.aiDiplomacyLog ?? [])].slice(0, 80),
     currentResults: {},
     apuracaoCompleted: {},
     enredoPoolSeed: 0,
@@ -3058,7 +3110,9 @@ export function advanceToNextSeason(state: GameState): GameState {
   // 10. Sanitiza Mod Alta Cúpula após acessos/rebaixamentos, revisões de vagas e Homeostase Matemática
   const sanitizedCupula = sanitizeAltaCupulaMod(nextBaseState);
   const finalized = syncAllSchoolsAlegoriasByCarnavalesco(runPeriodicGroupSizeReviews(sanitizedCupula));
-  return ensureCarnavalescoHistoriesState(
-    syncPlayerCarnavalescoOwnership(runMathematicalHomeostasis(finalized, 'seasonal').nextState)
+  return ensureGenerationalMetadata(
+    ensureCarnavalescoHistoriesState(
+      syncPlayerCarnavalescoOwnership(runMathematicalHomeostasis(finalized, 'seasonal').nextState)
+    )
   );
 }

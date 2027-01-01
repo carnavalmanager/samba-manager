@@ -1128,6 +1128,97 @@ export function DiplomacyPanel({
           );
         })}
       </div>
+
+      {/* Movimentações Diplomáticas Autônomas entre Escolas (IA <-> IA) */}
+      <section className="rounded-xl border border-[#252B3B] bg-[#11141C] p-4 sm:p-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-[#F1EFEA]">
+              <Handshake className="h-4 w-4 shrink-0 text-[#D4AF37]" />
+              Movimentações Diplomáticas entre Coirmãs (IA)
+            </h3>
+            <p className="mt-0.5 text-xs text-[#98A0B3]">
+              Alianças, pactos de sobrevivência, visitas de quadra, atritos pós-apuração e
+              reconciliações firmadas autonomamente entre escolas da liga — com reflexo direto nas
+              plenárias.
+            </p>
+          </div>
+          <span className="font-mono text-[11px] tabular-nums text-[#7B849B]">
+            {
+              (state.aiDiplomacyLog ?? []).filter(
+                (ev) => ev.leagueId === leagueId || ev.city === managedDiv.city
+              ).length
+            }{' '}
+            registro(s)
+          </span>
+        </div>
+
+        {(() => {
+          const leagueEvents = (state.aiDiplomacyLog ?? [])
+            .filter((ev) => ev.leagueId === leagueId || ev.city === managedDiv.city)
+            .slice(0, 14);
+
+          if (leagueEvents.length === 0) {
+            return (
+              <div className="rounded-lg border border-white/[0.06] bg-[#0B0E14] px-3.5 py-4 text-xs text-[#7B849B]">
+                As primeiras articulações diplomáticas autônomas entre escolas controladas pela IA
+                serão registradas na virada da temporada e após as apurações.
+              </div>
+            );
+          }
+
+          const KIND_LABEL: Record<string, { label: string; color: string }> = {
+            survival_pact: { label: 'Pacto de Sobrevivência', color: 'text-amber-300' },
+            alliance: { label: 'Aliança Estratégica', color: 'text-emerald-400' },
+            visit: { label: 'Visita de Coirmãs', color: 'text-sky-300' },
+            rivalry: { label: 'Atrito Pós-Apuração', color: 'text-rose-400' },
+            reconciliation: { label: 'Reconciliação', color: 'text-teal-300' },
+          };
+
+          return (
+            <div className="divide-y divide-white/[0.06] rounded-lg border border-white/[0.06] bg-[#0B0E14]">
+              {leagueEvents.map((ev) => {
+                const meta = KIND_LABEL[ev.kind] ?? {
+                  label: 'Diplomacia',
+                  color: 'text-[#C6CBD6]',
+                };
+                const resolvedDivId =
+                  ev.divisionId ?? state.schools[ev.actorSchoolId]?.divisionId;
+                const divLabel = resolvedDivId
+                  ? (state.divisions[resolvedDivId]?.shortName ?? resolvedDivId)
+                  : getLeagueDisplayAcronym(state, ev.leagueId);
+                return (
+                  <div key={ev.id} className="px-3.5 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono tabular-nums text-[#7B849B]">{ev.year}</span>
+                        <span className="text-[#4B5368]">·</span>
+                        <span className={`font-semibold ${meta.color}`}>{meta.label}</span>
+                        <span className="text-[#4B5368]">·</span>
+                        <span className="text-[#98A0B3]">{divLabel}</span>
+                      </div>
+                      <div className="font-mono tabular-nums">
+                        <span
+                          className={
+                            ev.relationDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                          }
+                        >
+                          {ev.relationDelta >= 0 ? `+${ev.relationDelta}` : ev.relationDelta}
+                        </span>
+                        <span className="text-[#7B849B]"> → {ev.newRelation}/100</span>
+                      </div>
+                    </div>
+                    <div className="mt-1 text-xs font-medium text-[#F1EFEA]">{ev.headline}</div>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-[#98A0B3]">
+                      {ev.detail}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })()}
+      </section>
     </div>
   );
 }

@@ -28,6 +28,9 @@ interface NotableSeed {
   schoolId: string | null;
   affinitySchoolIds: string[];
   isHistorical?: boolean;
+  exclusiveSchoolId?: string;
+  fixedRetirementYear?: number;
+  careerStartYear?: number;
   bio: string;
 }
 
@@ -392,9 +395,9 @@ const NOTABLE_PROFESSIONALS: NotableSeed[] = [
     cityOrigin: 'RJ',
     overall: 91,
     age: 35,
-    schoolId: 'rj_beija_flor',
+    schoolId: null,
     affinitySchoolIds: ['rj_beija_flor'],
-    bio: 'Dupla oficial escolhida em Nilópolis para suceder Neguinho da Beija-Flor a partir de 2026.',
+    bio: 'Dupla de intérpretes formada em Nilópolis, disponível no mercado enquanto Neguinho da Beija-Flor cumpre seu ciclo final no microfone soberano.',
   },
   {
     id: 'pro_tinga',
@@ -541,15 +544,18 @@ const NOTABLE_PROFESSIONALS: NotableSeed[] = [
   },
   {
     id: 'pro_neguinho',
-    name: 'Neguinho da Beija-Flor (Lenda)',
+    name: 'Neguinho da Beija-Flor',
     role: 'interprete',
     cityOrigin: 'RJ',
     overall: 98,
     age: 77,
-    schoolId: null,
+    schoolId: 'rj_beija_flor',
     affinitySchoolIds: ['rj_beija_flor'],
     isHistorical: true,
-    bio: 'A voz mais emblemática da Sapucaí. Aposentou-se campeão em 2025 após 50 anos em Nilópolis.',
+    exclusiveSchoolId: 'rj_beija_flor',
+    fixedRetirementYear: 2037,
+    careerStartYear: 1976,
+    bio: 'A voz mais emblemática da Sapucaí. Fidelidade absoluta a Nilópolis — cantará exclusivamente na Beija-Flor por mais 10 Carnavais até sua aposentadoria definitiva.',
   },
   // SP Intérpretes 2026
   {
@@ -595,7 +601,9 @@ const NOTABLE_PROFESSIONALS: NotableSeed[] = [
     schoolId: 'sp_gavioes',
     affinitySchoolIds: ['sp_gavioes'],
     isHistorical: true,
-    bio: 'A voz eterna da Gaviões da Fiel há mais de quatro décadas.',
+    exclusiveSchoolId: 'sp_gavioes',
+    careerStartYear: 1984,
+    bio: 'A voz eterna da Gaviões da Fiel desde 1984. Fidelidade absoluta ao pavilhão alvinegro — jamais canta em outra escola até sua aposentadoria.',
   },
   {
     id: 'pro_carlos_jr',
@@ -2032,6 +2040,9 @@ export function buildInitialProfessionals(schools: Record<string, School>): Reco
       filledSlots.add(`${assignedSchoolId}:${seed.role}`);
     }
 
+    const derivedCareerStart =
+      seed.careerStartYear ?? Math.max(1960, 2027 - Math.max(1, seed.age - (18 + (h % 6))));
+
     pros[seed.id] = {
       id: seed.id,
       name: seed.name,
@@ -2040,10 +2051,19 @@ export function buildInitialProfessionals(schools: Record<string, School>): Reco
       overall: seed.overall,
       age: seed.age,
       salary,
-      contractYears: assignedSchoolId ? 1 + (h % 3) : 0,
+      contractYears: seed.fixedRetirementYear
+        ? Math.max(1, seed.fixedRetirementYear - 2027)
+        : seed.exclusiveSchoolId
+          ? 5
+          : assignedSchoolId
+            ? 1 + (h % 3)
+            : 0,
       schoolId: assignedSchoolId,
       affinitySchoolIds: seed.affinitySchoolIds,
       isHistorical: seed.isHistorical,
+      exclusiveSchoolId: seed.exclusiveSchoolId,
+      fixedRetirementYear: seed.fixedRetirementYear,
+      careerStartYear: derivedCareerStart,
       reputation: Math.max(30, Math.min(99, seed.overall + (seed.isHistorical ? 4 : 0) + ((h % 5) - 2))),
       bio: seed.bio,
       attributes: buildAttributesForRole(seed.role, seed.overall, h),

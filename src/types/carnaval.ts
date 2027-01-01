@@ -253,6 +253,10 @@ export interface Patron {
   investigatedUntilYear?: number;
   /** Ano de carência quando a escola apadrinhada cai para a 3ª divisão ou inferior (fica 1 temporada; se não subir, rompe) */
   relegatedGraceSeasonYear?: number;
+  /** Idade atual do patrono */
+  age?: number;
+  /** Ano em que o patrono iniciou sua atuação no mundo do Carnaval (aposentadoria natural após 60+ anos) */
+  careerStartYear?: number;
   bio: string;
 }
 
@@ -531,6 +535,12 @@ export interface Professional {
   lastPriceDeltaReason?: string;
   /** Ano da última apuração já aplicada no reajuste de valorização salarial (evita duplicidade) */
   lastAppreciationYear?: number;
+  /** Ano em que iniciou atuação no mundo do Carnaval (ciclo geracional de aposentadoria após 60+ anos) */
+  careerStartYear?: number;
+  /** Fidelidade exclusiva a um único pavilhão (ex.: Neguinho da Beija-Flor, Ernesto Teixeira): jamais atua em outra escola */
+  exclusiveSchoolId?: string;
+  /** Ano exato de aposentadoria garantida (ex.: Neguinho da Beija-Flor cantando por mais 10 Carnavais antes de se aposentar) */
+  fixedRetirementYear?: number;
   bio: string;
   attributes: StaffAttributes;
 }
@@ -816,6 +826,10 @@ export interface School {
   presidentName?: string;
   presidentTermStartYear?: number;
   presidentTermEndYear?: number;
+  /** Idade atual do presidente IA em exercício */
+  presidentAge?: number;
+  /** Ano de início da atuação do presidente atual no mundo do Carnaval (ciclo geracional de 60+ anos) */
+  presidentCareerStartYear?: number;
   /** Histórico completo e contínuo de presidentes da agremiação (preserva período inteiro em reeleições) */
   presidentHistory?: SchoolPresidentHistoryEntry[];
   budget: number; // caixa disponível em R$
@@ -2219,7 +2233,28 @@ export interface GameState {
   youtubeSambaHistory?: SeasonYoutubeSambaSnapshot[];
   /** Mod "Alta Cúpula" (Grupo Fechado) configurável no Editor do Jogo */
   altaCupulaMod?: AltaCupulaModConfig;
+  /** Bloqueio de 1 temporada para profissionais que recusaram proposta de uma escola (`${schoolId}:${proId}` -> ano da recusa) */
+  rejectedStaffOffers?: Record<string, number>;
+  /** Registro recente das movimentações diplomáticas autônomas entre escolas controladas pela IA */
+  aiDiplomacyLog?: AiDiplomacyEvent[];
+  /** Impressões digitais recentes de falas usadas em plenárias para impedir repetições entre sessões */
+  usedPlenarySpeechHashes?: string[];
   lastSavedAt: string;
+}
+
+export interface AiDiplomacyEvent {
+  id: string;
+  year: number;
+  city: CityId;
+  leagueId: LeagueId;
+  divisionId?: DivisionId;
+  actorSchoolId: string;
+  targetSchoolId: string;
+  kind: 'alliance' | 'visit' | 'survival_pact' | 'rivalry' | 'reconciliation';
+  relationDelta: number;
+  newRelation: number;
+  headline: string;
+  detail: string;
 }
 
 export const QUESITO_LABELS_RJ: Record<QuesitoId, string> = {
