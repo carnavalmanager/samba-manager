@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -90,9 +90,21 @@ import { SchoolBoardPanel } from './SchoolBoardPanel';
 import { SchoolCrest } from './SchoolCrest';
 import { SchoolQuadraPanel } from './SchoolQuadraPanel';
 
+export type SchoolSubTab =
+  | 'overview'
+  | 'quadra'
+  | 'diretoria'
+  | 'enredo'
+  | 'samba'
+  | 'barracao'
+  | 'finance'
+  | 'career';
+
 interface SchoolDashboardProps {
   state: GameState;
   schoolId: string;
+  initialSubTab?: SchoolSubTab;
+  onSubTabChange?: (tab: SchoolSubTab) => void;
   onChooseEnredo: (schoolId: string, enredo: EnredoOption) => void;
   onChooseSamba: (schoolId: string, samba: SambaCandidate) => void;
   onDelegateSambaToDirector?: (schoolId: string) => void;
@@ -150,6 +162,8 @@ interface SchoolDashboardProps {
 export function SchoolDashboard({
   state,
   schoolId,
+  initialSubTab = 'overview',
+  onSubTabChange,
   onChooseEnredo,
   onChooseSamba,
   onDelegateSambaToDirector,
@@ -223,13 +237,30 @@ export function SchoolDashboard({
   }, [isCarnavalesco, career, state]);
   const monthBlockers = useMemo(() => getMonthBlockingReasons(state), [state]);
 
-  const [subTab, setSubTab] = useState<
-    'overview' | 'quadra' | 'diretoria' | 'enredo' | 'samba' | 'barracao' | 'finance' | 'career'
-  >('overview');
+  const [subTab, setInternalSubTab] = useState<SchoolSubTab>(
+    isCarnavalesco && initialSubTab === 'finance' ? 'overview' : initialSubTab
+  );
+  const setSubTab = (next: SchoolSubTab) => {
+    const resolved: SchoolSubTab = isCarnavalesco && next === 'finance' ? 'overview' : next;
+    setInternalSubTab(resolved);
+    onSubTabChange?.(resolved);
+  };
 
   useEffect(() => {
-    setSubTab('overview');
-  }, [state.year, state.week]);
+    const resolved: SchoolSubTab =
+      isCarnavalesco && initialSubTab === 'finance' ? 'overview' : initialSubTab;
+    setInternalSubTab(resolved);
+  }, [initialSubTab, isCarnavalesco]);
+
+  const prevPeriodRef = useRef(`${state.year}-${state.week}`);
+  useEffect(() => {
+    const nextPeriod = `${state.year}-${state.week}`;
+    if (prevPeriodRef.current !== nextPeriod) {
+      prevPeriodRef.current = nextPeriod;
+      setInternalSubTab('overview');
+      onSubTabChange?.('overview');
+    }
+  }, [state.year, state.week, onSubTabChange]);
   const pendingPatronCount = (state.patronInvites ?? []).filter(
     (inv) => inv.schoolId === school.id && inv.status === 'pending'
   ).length;

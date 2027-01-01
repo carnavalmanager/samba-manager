@@ -71,6 +71,7 @@ interface CouncilViewProps {
   state: GameState;
   managedSchoolId: string;
   initialSubTab?: LeagueSubTab;
+  onSubTabChange?: (tab: LeagueSubTab) => void;
   onRunElection?: (schoolId: string) => void;
   onLobby: (schoolId: string, cost: number, gain: number, label: string) => void;
   onHoldViradaPlenary: (divisionId: DivisionId, playerVote?: 'for' | 'against') => void;
@@ -113,6 +114,7 @@ export function CouncilView({
   state,
   managedSchoolId,
   initialSubTab = 'holding',
+  onSubTabChange,
   onLobby,
   onHoldViradaPlenary,
   onSubmitRegulationProposal,
@@ -138,11 +140,16 @@ export function CouncilView({
   const managedSchool = state.schools[managedSchoolId];
   const managedDiv = state.divisions[managedSchool.divisionId];
   const [selectedLeagueId, setSelectedLeagueId] = useState<LeagueId>(managedDiv.leagueId);
-  const [subTab, setSubTab] = useState<LeagueSubTab>(initialSubTab);
+  const [subTab, setInternalSubTab] = useState<LeagueSubTab>(initialSubTab);
   const [expandedVoteId, setExpandedVoteId] = useState<string | null>(null);
 
+  const setSubTab = (next: LeagueSubTab) => {
+    setInternalSubTab(next);
+    onSubTabChange?.(next);
+  };
+
   useEffect(() => {
-    setSubTab(initialSubTab);
+    setInternalSubTab(initialSubTab);
   }, [initialSubTab]);
 
   const league = state.leagues[selectedLeagueId];

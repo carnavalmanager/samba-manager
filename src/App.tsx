@@ -7,15 +7,21 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Building2,
+  Coins,
   Landmark,
   LayoutDashboard,
   ListOrdered,
   Lock,
   LogOut,
   Menu,
+  Paintbrush,
+  PanelLeftClose,
+  PanelLeftOpen,
   Play,
   PlayCircle,
   Save,
+  Scale,
+  ScrollText,
   Sliders,
   Trophy,
   Users,
@@ -201,7 +207,7 @@ import { CarnavalescoHistoryModal } from './components/CarnavalescoHistoryModal'
 import { CouncilView, type LeagueSubTab } from './components/CouncilView';
 import { MarketView } from './components/MarketView';
 import { SchoolCrest } from './components/SchoolCrest';
-import { SchoolDashboard } from './components/SchoolDashboard';
+import { SchoolDashboard, type SchoolSubTab } from './components/SchoolDashboard';
 import {
   SchoolQuickInspectModal,
   resolveSchoolIdFromDoubleClick,
@@ -213,33 +219,131 @@ import { PreGameEditorModal } from './components/PreGameEditorModal';
 import { TrophyRoomView } from './components/TrophyRoomView';
 import { YoutubeSambaRankingView } from './components/YoutubeSambaRankingView';
 
+type SidebarItemId =
+  | 'school_overview'
+  | 'school_enredo'
+  | 'school_barracao'
+  | 'school_finance'
+  | 'market'
+  | 'league_council'
+  | 'league_regulation'
+  | 'apuracao'
+  | 'schools'
+  | 'youtube'
+  | 'trophies'
+  | 'system_editor';
+
 interface NavItemDef {
-  id: ActiveTab;
+  id: SidebarItemId;
   label: string;
   icon: typeof LayoutDashboard;
+  tab?: ActiveTab;
+  schoolSubTab?: SchoolSubTab;
+  leagueSubTab?: LeagueSubTab;
+  action?: 'editor';
+  hideForCarnavalesco?: boolean;
 }
+
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'apoteose_sidebar_collapsed_v1';
 
 const NAV_GROUPS: Array<{ title: string; items: NavItemDef[] }> = [
   {
     title: 'Minha Escola',
     items: [
-      { id: 'dashboard', label: 'Painel da Escola', icon: LayoutDashboard },
-      { id: 'market', label: 'Mercado', icon: Users },
+      {
+        id: 'school_overview',
+        label: 'Painel Geral',
+        icon: LayoutDashboard,
+        tab: 'dashboard',
+        schoolSubTab: 'overview',
+      },
+      {
+        id: 'school_enredo',
+        label: 'Enredo & Samba',
+        icon: ScrollText,
+        tab: 'dashboard',
+        schoolSubTab: 'enredo',
+      },
+      {
+        id: 'school_barracao',
+        label: 'Barracão & Quadra',
+        icon: Paintbrush,
+        tab: 'dashboard',
+        schoolSubTab: 'barracao',
+      },
+      {
+        id: 'school_finance',
+        label: 'Finanças & Infra',
+        icon: Coins,
+        tab: 'dashboard',
+        schoolSubTab: 'finance',
+        hideForCarnavalesco: true,
+      },
+      {
+        id: 'market',
+        label: 'Mercado',
+        icon: Users,
+        tab: 'market',
+      },
     ],
   },
   {
-    title: 'Liga e Carnaval',
+    title: 'Liga & Competição',
     items: [
-      { id: 'council', label: 'Liga e Plenárias', icon: Landmark },
-      { id: 'youtube', label: 'YouTube Sambas', icon: PlayCircle },
-      { id: 'apuracao', label: 'Apuração', icon: ListOrdered },
-      { id: 'schools', label: 'Escolas e Ligas', icon: Building2 },
+      {
+        id: 'league_council',
+        label: 'Plenárias & Cúpula',
+        icon: Landmark,
+        tab: 'council',
+        leagueSubTab: 'holding',
+      },
+      {
+        id: 'league_regulation',
+        label: 'Regulamento',
+        icon: Scale,
+        tab: 'council',
+        leagueSubTab: 'regulation',
+      },
+      {
+        id: 'apuracao',
+        label: 'Apuração',
+        icon: ListOrdered,
+        tab: 'apuracao',
+      },
     ],
   },
   {
-    title: 'Acervo',
+    title: 'Mídia & Acervo',
     items: [
-      { id: 'trophies', label: 'Troféus', icon: Trophy },
+      {
+        id: 'schools',
+        label: 'Escolas & Ligas',
+        icon: Building2,
+        tab: 'schools',
+      },
+      {
+        id: 'youtube',
+        label: 'YouTube Sambas',
+        icon: PlayCircle,
+        tab: 'youtube',
+      },
+      {
+        id: 'trophies',
+        label: 'Sala de Troféus',
+        icon: Trophy,
+        tab: 'trophies',
+      },
+    ],
+  },
+  {
+    title: 'Sistema',
+    items: [
+      {
+        id: 'system_editor',
+        label: 'Editor & Mods',
+        icon: Sliders,
+        action: 'editor',
+      },
     ],
   },
 ];
@@ -276,7 +380,20 @@ export default function App() {
   const importFileInputRef = useRef<HTMLInputElement | null>(null);
   const [showSelectScreen, setShowSelectScreen] = useState(true);
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
+  const [schoolSubTab, setSchoolSubTab] = useState<SchoolSubTab>('overview');
   const [leagueSubTab, setLeagueSubTab] = useState<LeagueSubTab>('holding');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [collapsedTooltip, setCollapsedTooltip] = useState<{
+    label: string;
+    detail?: string;
+    top: number;
+  } | null>(null);
   const [inspectedSchoolId, setInspectedSchoolId] = useState<string | null>(null);
   const [quickInspectSchoolId, setQuickInspectSchoolId] = useState<string | null>(null);
   const [inspectedCarnavalescoId, setInspectedCarnavalescoId] = useState<string | null>(null);
@@ -284,6 +401,19 @@ export default function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
+
+  const toggleSidebarCollapsed = useCallback(() => {
+    setCollapsedTooltip(null);
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // Ignora indisponibilidade de storage
+      }
+      return next;
+    });
+  }, []);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -2555,7 +2685,7 @@ export default function App() {
   const isPresidentFreeToSwitch =
     effectiveRole === 'president' && Boolean(state.presidency?.canChangeSchool);
 
-  const currentTabLabel = NAV_ITEMS.find((n) => n.id === activeTab)?.label ?? 'Painel da Escola';
+  const isCarnavalescoRole = effectiveRole === 'carnavalesco';
 
   const marketAlertsCount = (state.staffPoachOffers ?? []).filter(
     (o) => o.status === 'pending' && o.fromSchoolId === managedSchool.id
@@ -2575,73 +2705,240 @@ export default function App() {
         (app.status === 'pending_player_vote' && managedIsInHolding)
     ).length;
 
-  const leagueAlertsCount =
-    (state.pendingRegulationProposals ?? []).filter(
-      (p) => p.divisionId === managedSchool.divisionId && p.year === state.year && p.status === 'pending'
-    ).length +
+  const regulationAlertsCount = (state.pendingRegulationProposals ?? []).filter(
+    (p) => p.divisionId === managedSchool.divisionId && p.year === state.year && p.status === 'pending'
+  ).length;
+  const councilPoliticsAlertsCount =
     (state.appeals ?? []).filter(
       (a) => a.leagueId === managedDiv.leagueId && a.year === state.year && a.status === 'pending'
-    ).length +
-    holdingAlertsCount;
-  const dashboardAlertsCount =
-    (state.sponsorProposals ?? []).filter(
-      (p) => p.schoolId === managedSchool.id && p.status === 'pending' && p.year === state.year
-    ).length +
-    (state.patronInvites ?? []).filter(
-      (inv) => inv.schoolId === managedSchool.id && inv.status === 'pending'
-    ).length;
+    ).length + holdingAlertsCount;
+  const leagueAlertsCount = regulationAlertsCount + councilPoliticsAlertsCount;
+
+  const financeAlertsCount = isCarnavalescoRole
+    ? 0
+    : (state.sponsorProposals ?? []).filter(
+        (p) => p.schoolId === managedSchool.id && p.status === 'pending' && p.year === state.year
+      ).length +
+      (state.patronInvites ?? []).filter(
+        (inv) => inv.schoolId === managedSchool.id && inv.status === 'pending'
+      ).length;
+
+  const isSidebarItemActive = (item: NavItemDef): boolean => {
+    if (item.action === 'editor') return inGameEditorOpen;
+    if (item.tab === 'dashboard') {
+      if (activeTab !== 'dashboard') return false;
+      if (item.id === 'school_overview') {
+        return (
+          schoolSubTab === 'overview' ||
+          schoolSubTab === 'diretoria' ||
+          schoolSubTab === 'career'
+        );
+      }
+      if (item.id === 'school_enredo') {
+        return schoolSubTab === 'enredo' || schoolSubTab === 'samba';
+      }
+      if (item.id === 'school_barracao') {
+        return schoolSubTab === 'barracao' || schoolSubTab === 'quadra';
+      }
+      if (item.id === 'school_finance') {
+        return schoolSubTab === 'finance';
+      }
+      return false;
+    }
+    if (item.tab === 'council') {
+      if (activeTab !== 'council' && activeTab !== 'regulation') return false;
+      const effectiveLeagueSubTab: LeagueSubTab =
+        activeTab === 'regulation' ? 'regulation' : leagueSubTab;
+      if (item.id === 'league_regulation') {
+        return effectiveLeagueSubTab === 'regulation';
+      }
+      if (item.id === 'league_council') {
+        return effectiveLeagueSubTab !== 'regulation';
+      }
+      return false;
+    }
+    return item.tab === activeTab;
+  };
+
+  const getSidebarItemCount = (id: SidebarItemId): number => {
+    if (id === 'school_finance') return financeAlertsCount;
+    if (id === 'market') return marketAlertsCount;
+    if (id === 'league_council') return councilPoliticsAlertsCount;
+    if (id === 'league_regulation') return regulationAlertsCount;
+    return 0;
+  };
 
   const getTabCount = (id: ActiveTab): number => {
-    if (id === 'dashboard') return dashboardAlertsCount;
+    if (id === 'dashboard') return financeAlertsCount;
     if (id === 'market') return marketAlertsCount;
     if (id === 'council') return leagueAlertsCount;
     return 0;
   };
 
-  const renderSidebarNav = (closeMobile?: boolean) => (
-    <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-      {NAV_GROUPS.map((group) => (
-        <div key={group.title}>
-          <div className="px-3 pb-1.5 text-[11px] font-medium text-[#6B7489]">
-            {group.title}
-          </div>
-          <div className="space-y-0.5">
-            {group.items.map((item) => {
-              const Icon = item.icon;
-              const active =
-                activeTab === item.id || (item.id === 'council' && activeTab === 'regulation');
-              const count = getTabCount(item.id);
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(item.id);
-                    if (closeMobile) setMobileNavOpen(false);
-                  }}
-                  className={`flex w-full min-h-[42px] items-center justify-between gap-2 rounded-lg px-3 py-2 text-[13px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                    active
-                      ? 'bg-[#D4AF37]/14 text-[#F2D675]'
-                      : 'text-[#98A0B3] hover:bg-white/[0.04] hover:text-[#F1EFEA]'
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <Icon
-                      className={`h-4 w-4 shrink-0 ${active ? 'text-[#D4AF37]' : 'text-[#737C91]'}`}
-                    />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  {count > 0 && (
-                    <span className="font-mono text-[11px] font-semibold tabular-nums text-[#F2D675]">
-                      {count}
+  const handleSidebarItemClick = (item: NavItemDef, closeMobile?: boolean) => {
+    setCollapsedTooltip(null);
+    if (item.action === 'editor') {
+      setInGameEditorOpen(true);
+      if (closeMobile) setMobileNavOpen(false);
+      return;
+    }
+    if (item.tab === 'dashboard' && item.schoolSubTab) {
+      setSchoolSubTab(item.schoolSubTab);
+      setActiveTab('dashboard');
+    } else if (item.tab === 'council' && item.leagueSubTab) {
+      setLeagueSubTab(item.leagueSubTab);
+      setActiveTab('council');
+    } else if (item.tab) {
+      setActiveTab(item.tab);
+    }
+    if (closeMobile) setMobileNavOpen(false);
+  };
+
+  const currentTabLabel = (() => {
+    if (activeTab === 'dashboard') {
+      if (schoolSubTab === 'diretoria') return 'Diretoria & Conselho';
+      if (schoolSubTab === 'career') return 'Carreira & Retrospecto';
+      if (schoolSubTab === 'enredo' || schoolSubTab === 'samba') return 'Enredo & Samba';
+      if (schoolSubTab === 'barracao' || schoolSubTab === 'quadra') return 'Barracão & Quadra';
+      if (schoolSubTab === 'finance') return 'Finanças & Infra';
+      return 'Painel Geral';
+    }
+    if (activeTab === 'council' || activeTab === 'regulation') {
+      const effectiveLeagueSubTab: LeagueSubTab =
+        activeTab === 'regulation' ? 'regulation' : leagueSubTab;
+      if (effectiveLeagueSubTab === 'regulation') return 'Regulamento';
+      if (effectiveLeagueSubTab === 'parade_order') return 'Ordem de Desfile';
+      return 'Plenárias & Cúpula';
+    }
+    return NAV_ITEMS.find((n) => n.tab === activeTab)?.label ?? 'Painel Geral';
+  })();
+
+  const showCollapsedTooltip = (
+    e: React.MouseEvent<HTMLElement>,
+    label: string,
+    detail?: string
+  ) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    setCollapsedTooltip({
+      label,
+      detail,
+      top: rect.top + rect.height / 2,
+    });
+  };
+
+  const roleSummaryText =
+    effectiveRole === 'carnavalesco'
+      ? `Carnavalesco · OVR ${state.carnavalescoCareer?.overall ?? 80}`
+      : isPlayerInCouncilOpposition(state)
+        ? `Conselheiro · até ${state.presidency?.councilSeatExpiresYear ?? state.year + 3}`
+        : `Presidente · ${state.presidency?.termStartYear ?? state.year}–${state.presidency?.termEndYear ?? state.year + 2}`;
+
+  const renderSidebarNav = (closeMobile?: boolean, collapsed = false) => (
+    <nav
+      className={`flex-1 overflow-y-auto py-3.5 ${
+        collapsed ? 'px-2 space-y-3' : 'px-3 space-y-4'
+      }`}
+      onScroll={() => {
+        if (collapsed && collapsedTooltip) setCollapsedTooltip(null);
+      }}
+    >
+      {NAV_GROUPS.map((group, groupIdx) => {
+        const visibleItems = group.items.filter(
+          (item) => !(item.hideForCarnavalesco && isCarnavalescoRole)
+        );
+        if (visibleItems.length === 0) return null;
+        return (
+          <div key={group.title}>
+            {collapsed ? (
+              groupIdx > 0 && <div className="mx-2 mb-2.5 border-t border-white/[0.07]" />
+            ) : (
+              <div className="px-3 pb-1.5 text-[11px] font-medium text-[#6B7489]">
+                {group.title}
+              </div>
+            )}
+            <div className="space-y-0.5">
+              {visibleItems.map((item) => {
+                const Icon = item.icon;
+                const active = isSidebarItemActive(item);
+                const count = getSidebarItemCount(item.id);
+                const isEditorWithModOn =
+                  item.action === 'editor' && Boolean(state.altaCupulaMod?.enabled);
+                const tooltipDetail = isEditorWithModOn
+                  ? 'Alta Cúpula ON'
+                  : count > 0
+                    ? `${count} pendência${count > 1 ? 's' : ''}`
+                    : undefined;
+
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-label={item.label}
+                    title={
+                      collapsed
+                        ? tooltipDetail
+                          ? `${item.label} · ${tooltipDetail}`
+                          : item.label
+                        : undefined
+                    }
+                    onClick={() => handleSidebarItemClick(item, closeMobile)}
+                    onMouseEnter={
+                      collapsed
+                        ? (e) => showCollapsedTooltip(e, item.label, tooltipDetail)
+                        : undefined
+                    }
+                    onMouseLeave={collapsed ? () => setCollapsedTooltip(null) : undefined}
+                    className={`relative flex items-center rounded-lg text-[13px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                      collapsed
+                        ? 'mx-auto h-10 w-10 justify-center'
+                        : 'w-full min-h-[38px] justify-between gap-2 px-3 py-2'
+                    } ${
+                      active
+                        ? 'bg-[#D4AF37]/14 text-[#F2D675]'
+                        : 'text-[#98A0B3] hover:bg-white/[0.04] hover:text-[#F1EFEA]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon
+                        className={`h-4 w-4 shrink-0 ${
+                          active
+                            ? 'text-[#D4AF37]'
+                            : item.action === 'editor'
+                              ? 'text-[#D4AF37]/80'
+                              : 'text-[#737C91]'
+                        }`}
+                      />
+                      {!collapsed && <span className="truncate">{item.label}</span>}
                     </span>
-                  )}
-                </button>
-              );
-            })}
+
+                    {!collapsed && count > 0 && (
+                      <span className="font-mono text-[11px] font-semibold tabular-nums text-[#F2D675]">
+                        {count}
+                      </span>
+                    )}
+                    {!collapsed && isEditorWithModOn && (
+                      <span className="font-mono text-[10px] font-semibold text-emerald-400">
+                        ON
+                      </span>
+                    )}
+
+                    {collapsed && count > 0 && (
+                      <span className="absolute right-0.5 top-0.5 font-mono text-[9px] font-bold leading-none tabular-nums text-[#F2D675]">
+                        {count}
+                      </span>
+                    )}
+                    {collapsed && isEditorWithModOn && (
+                      <span className="absolute bottom-0.5 right-0.5 font-mono text-[8px] font-bold leading-none text-emerald-400">
+                        ON
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </nav>
   );
 
@@ -2660,105 +2957,210 @@ export default function App() {
       className="flex min-h-[100dvh] bg-[#090B10] text-[#F1EFEA]"
       onDoubleClick={handleGlobalDoubleClick}
     >
-      {/* Sidebar Desktop */}
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-[#222836] bg-[#0C0F16] lg:sticky lg:top-0 lg:flex lg:h-screen">
-        <div className="border-b border-[#222836] px-5 py-4">
-          <div className="font-display text-lg font-semibold tracking-tight text-[#F7F5F0] whitespace-nowrap">
-            Apoteose Manager
-          </div>
-          <div className="mt-0.5 font-mono text-[11px] tabular-nums text-[#98A0B3]">
-            Carnaval {state.year} · {PHASE_LABELS[state.phase]}
-          </div>
+      {/* Sidebar Desktop (Retrátil) */}
+      <aside
+        className={`hidden shrink-0 flex-col border-r border-[#222836] bg-[#0C0F16] transition-[width] duration-200 ease-out lg:sticky lg:top-0 lg:flex lg:h-screen ${
+          sidebarCollapsed ? 'w-[72px]' : 'w-64'
+        }`}
+      >
+        <div
+          className={`flex items-center border-b border-[#222836] ${
+            sidebarCollapsed ? 'justify-center px-2 py-3.5' : 'justify-between gap-2 px-4 py-3.5'
+          }`}
+        >
+          {!sidebarCollapsed && (
+            <div className="min-w-0">
+              <div className="font-display text-lg font-semibold tracking-tight text-[#F7F5F0] whitespace-nowrap truncate">
+                Apoteose Manager
+              </div>
+              <div className="mt-0.5 font-mono text-[11px] tabular-nums text-[#98A0B3] truncate">
+                Carnaval {state.year} · {PHASE_LABELS[state.phase]}
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={toggleSidebarCollapsed}
+            aria-label={sidebarCollapsed ? 'Expandir barra lateral' : 'Recolher barra lateral'}
+            title={sidebarCollapsed ? 'Expandir barra lateral' : 'Recolher barra lateral'}
+            onMouseEnter={
+              sidebarCollapsed
+                ? (e) =>
+                    showCollapsedTooltip(
+                      e,
+                      'Expandir menu',
+                      `Carnaval ${state.year} · ${PHASE_LABELS[state.phase]}`
+                    )
+                : undefined
+            }
+            onMouseLeave={sidebarCollapsed ? () => setCollapsedTooltip(null) : undefined}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#8C95AA] transition-colors hover:bg-white/[0.06] hover:text-[#F2D675] cursor-pointer"
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="h-4 w-4" />
+            ) : (
+              <PanelLeftClose className="h-4 w-4" />
+            )}
+          </button>
         </div>
 
         {/* Escola gerenciada */}
-        <div className="border-b border-[#222836] px-5 py-4">
-          <div className="flex items-center gap-3">
-            <SchoolCrest school={managedSchool} size={38} />
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-semibold text-[#F7F5F0]">
-                {managedSchool.shortName}
-              </div>
-              <div className="truncate text-xs text-[#98A0B3]">
-                {managedSchool.city} · {managedDiv.shortName}
+        {sidebarCollapsed ? (
+          <div className="flex justify-center border-b border-[#222836] px-2 py-3">
+            <button
+              type="button"
+              onClick={() => {
+                setSchoolSubTab('overview');
+                setActiveTab('dashboard');
+              }}
+              aria-label={managedSchool.shortName}
+              title={`${managedSchool.shortName} · ${managedDiv.shortName} · ${formatCurrency(managedSchool.budget)}`}
+              onMouseEnter={(e) =>
+                showCollapsedTooltip(
+                  e,
+                  managedSchool.shortName,
+                  `${managedDiv.shortName} · ${formatCurrency(managedSchool.budget)}`
+                )
+              }
+              onMouseLeave={() => setCollapsedTooltip(null)}
+              className="rounded-lg p-1 transition-colors hover:bg-white/[0.05] cursor-pointer"
+            >
+              <SchoolCrest school={managedSchool} size={36} />
+            </button>
+          </div>
+        ) : (
+          <div className="border-b border-[#222836] px-4 py-3.5">
+            <div className="flex items-center gap-3">
+              <SchoolCrest school={managedSchool} size={38} />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-semibold text-[#F7F5F0]">
+                  {managedSchool.shortName}
+                </div>
+                <div className="truncate text-xs text-[#98A0B3]">
+                  {managedSchool.city} · {managedDiv.shortName}
+                </div>
               </div>
             </div>
-          </div>
-          <div className="mt-3 flex items-center justify-between border-t border-white/[0.06] pt-2.5 text-[11px]">
-            <span className="truncate text-[#98A0B3]">
-              {effectiveRole === 'carnavalesco'
-                ? `Carnavalesco · OVR ${state.carnavalescoCareer?.overall ?? 80}`
-                : isPlayerInCouncilOpposition(state)
-                  ? `Conselheiro · até ${state.presidency?.councilSeatExpiresYear ?? state.year + 3}`
-                  : `Presidente · ${state.presidency?.termStartYear ?? state.year}–${state.presidency?.termEndYear ?? state.year + 2}`}
-            </span>
-            <span
-              className={`ml-2 shrink-0 font-mono font-semibold tabular-nums ${
-                managedSchool.budget < 0 ? 'text-red-400' : 'text-emerald-400'
-              }`}
-            >
-              {formatCurrency(managedSchool.budget)}
-            </span>
-          </div>
-        </div>
-
-        {/* Navegação agrupada */}
-        {renderSidebarNav(false)}
-
-        {/* Rodapé da Sidebar */}
-        <div className="border-t border-[#222836] p-3 space-y-1.5">
-          {isPresidentLocked && (
-            <div
-              className="flex items-start gap-2 px-3 py-1.5 text-[11px] leading-snug text-[#737C91]"
-              title="Presidentes só podem trocar de escola após eleição interna ou impeachment."
-            >
-              <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span>
-                Mandato até {state.presidency?.termEndYear ?? state.year + 2}
+            <div className="mt-2.5 flex items-center justify-between border-t border-white/[0.06] pt-2 text-[11px]">
+              <span className="truncate text-[#98A0B3]">{roleSummaryText}</span>
+              <span
+                className={`ml-2 shrink-0 font-mono font-semibold tabular-nums ${
+                  managedSchool.budget < 0 ? 'text-red-400' : 'text-emerald-400'
+                }`}
+              >
+                {formatCurrency(managedSchool.budget)}
               </span>
             </div>
-          )}
+          </div>
+        )}
+
+        {/* Navegação agrupada */}
+        {renderSidebarNav(false, sidebarCollapsed)}
+
+        {/* Rodapé da Sidebar (ações de sessão e carreira) */}
+        <div
+          className={`border-t border-[#222836] space-y-1.5 ${
+            sidebarCollapsed ? 'p-2' : 'p-3'
+          }`}
+        >
+          {isPresidentLocked &&
+            (sidebarCollapsed ? (
+              <div
+                className="mx-auto flex h-8 w-8 items-center justify-center text-[#737C91]"
+                title={`Mandato até ${state.presidency?.termEndYear ?? state.year + 2}`}
+                onMouseEnter={(e) =>
+                  showCollapsedTooltip(
+                    e,
+                    `Mandato até ${state.presidency?.termEndYear ?? state.year + 2}`
+                  )
+                }
+                onMouseLeave={() => setCollapsedTooltip(null)}
+              >
+                <Lock className="h-3.5 w-3.5" />
+              </div>
+            ) : (
+              <div
+                className="flex items-start gap-2 px-3 py-1 text-[11px] leading-snug text-[#737C91]"
+                title="Presidentes só podem trocar de escola após eleição interna ou impeachment."
+              >
+                <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>Mandato até {state.presidency?.termEndYear ?? state.year + 2}</span>
+              </div>
+            ))}
           {isPresidentFreeToSwitch && (
             <button
               type="button"
               onClick={() => setShowSelectScreen(true)}
-              className="flex w-full items-center gap-2.5 rounded-lg bg-[#D4AF37] px-3 py-2 text-xs font-semibold text-[#090B10] transition-colors hover:bg-[#E4C252] whitespace-nowrap cursor-pointer"
+              aria-label="Escolher Nova Escola"
+              title={sidebarCollapsed ? 'Escolher Nova Escola' : undefined}
+              onMouseEnter={
+                sidebarCollapsed
+                  ? (e) => showCollapsedTooltip(e, 'Escolher Nova Escola')
+                  : undefined
+              }
+              onMouseLeave={sidebarCollapsed ? () => setCollapsedTooltip(null) : undefined}
+              className={`flex items-center rounded-lg bg-[#D4AF37] text-xs font-semibold text-[#090B10] transition-colors hover:bg-[#E4C252] whitespace-nowrap cursor-pointer ${
+                sidebarCollapsed ? 'mx-auto h-9 w-9 justify-center' : 'w-full gap-2.5 px-3 py-2'
+              }`}
             >
               <LogOut className="h-3.5 w-3.5 shrink-0" />
-              Escolher Nova Escola
+              {!sidebarCollapsed && <span>Escolher Nova Escola</span>}
             </button>
           )}
           <button
             type="button"
-            onClick={() => setInGameEditorOpen(true)}
-            className="flex w-full items-center justify-between gap-2 rounded-lg border border-[#222836] bg-[#10141E] px-3 py-2 text-xs font-medium text-[#C6CBD6] transition-colors hover:border-[#D4AF37]/45 hover:text-[#F2D675] whitespace-nowrap cursor-pointer"
-          >
-            <span className="flex items-center gap-2.5 min-w-0">
-              <Sliders className="h-3.5 w-3.5 shrink-0 text-[#D4AF37]" />
-              <span className="truncate">Editor & Mods</span>
-            </span>
-            {state.altaCupulaMod?.enabled && (
-              <span className="font-mono text-[10px] font-semibold text-emerald-400">ON</span>
-            )}
-          </button>
-          <button
-            type="button"
             onClick={openSaveAndExitModal}
-            className="flex w-full items-center gap-2.5 rounded-lg bg-[#141824] px-3 py-2 text-xs font-medium text-[#E4C252] transition-colors hover:bg-[#1B2030] whitespace-nowrap cursor-pointer"
+            aria-label="Salvar o jogo"
+            title={sidebarCollapsed ? 'Salvar o jogo' : undefined}
+            onMouseEnter={
+              sidebarCollapsed ? (e) => showCollapsedTooltip(e, 'Salvar o jogo') : undefined
+            }
+            onMouseLeave={sidebarCollapsed ? () => setCollapsedTooltip(null) : undefined}
+            className={`flex items-center rounded-lg bg-[#141824] text-xs font-medium text-[#E4C252] transition-colors hover:bg-[#1B2030] whitespace-nowrap cursor-pointer ${
+              sidebarCollapsed ? 'mx-auto h-9 w-9 justify-center' : 'w-full gap-2.5 px-3 py-2'
+            }`}
           >
             <Save className="h-3.5 w-3.5 shrink-0" />
-            Salvar o jogo
+            {!sidebarCollapsed && <span>Salvar o jogo</span>}
           </button>
           <button
             type="button"
             onClick={handleExitToMainMenu}
-            className="flex w-full items-center gap-2.5 rounded-lg border border-[#222836] bg-[#0B0E14] px-3 py-2 text-xs font-medium text-[#C6CBD6] transition-colors hover:border-[#3A435B] hover:text-[#F7F5F0] whitespace-nowrap cursor-pointer"
+            aria-label="Sair para o menu inicial"
+            title={sidebarCollapsed ? 'Sair para o menu inicial' : undefined}
+            onMouseEnter={
+              sidebarCollapsed
+                ? (e) => showCollapsedTooltip(e, 'Sair para o menu inicial')
+                : undefined
+            }
+            onMouseLeave={sidebarCollapsed ? () => setCollapsedTooltip(null) : undefined}
+            className={`flex items-center rounded-lg border border-[#222836] bg-[#0B0E14] text-xs font-medium text-[#C6CBD6] transition-colors hover:border-[#3A435B] hover:text-[#F7F5F0] whitespace-nowrap cursor-pointer ${
+              sidebarCollapsed ? 'mx-auto h-9 w-9 justify-center' : 'w-full gap-2.5 px-3 py-2'
+            }`}
           >
             <LogOut className="h-3.5 w-3.5 shrink-0" />
-            Sair para o menu inicial
+            {!sidebarCollapsed && <span>Sair para o menu inicial</span>}
           </button>
         </div>
       </aside>
+
+      {/* Tooltip flutuante fora da área com scroll quando a sidebar desktop está recolhida */}
+      {sidebarCollapsed && collapsedTooltip && (
+        <div
+          role="tooltip"
+          style={{ top: collapsedTooltip.top }}
+          className="pointer-events-none fixed left-[80px] z-50 hidden -translate-y-1/2 rounded-lg border border-[#2A3142] bg-[#121622] px-3 py-1.5 shadow-xl lg:block"
+        >
+          <div className="text-xs font-medium text-[#F7F5F0] whitespace-nowrap">
+            {collapsedTooltip.label}
+          </div>
+          {collapsedTooltip.detail && (
+            <div className="mt-0.5 font-mono text-[10px] tabular-nums text-[#98A0B3] whitespace-nowrap">
+              {collapsedTooltip.detail}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Drawer Mobile e Tablet (< lg) */}
       {mobileNavOpen && (
@@ -2801,13 +3203,7 @@ export default function App() {
                 </div>
               </div>
               <div className="mt-2.5 flex items-center justify-between border-t border-white/[0.06] pt-2 text-[11px]">
-                <span className="truncate text-[#98A0B3]">
-                  {effectiveRole === 'carnavalesco'
-                    ? `Carnavalesco · OVR ${state.carnavalescoCareer?.overall ?? 80}`
-                    : isPlayerInCouncilOpposition(state)
-                      ? `Conselheiro · até ${state.presidency?.councilSeatExpiresYear ?? state.year + 3}`
-                      : `Presidente · ${state.presidency?.termStartYear ?? state.year}–${state.presidency?.termEndYear ?? state.year + 2}`}
-                </span>
+                <span className="truncate text-[#98A0B3]">{roleSummaryText}</span>
                 <span
                   className={`ml-2 shrink-0 font-mono font-semibold tabular-nums ${
                     managedSchool.budget < 0 ? 'text-red-400' : 'text-emerald-400'
@@ -2818,7 +3214,7 @@ export default function App() {
               </div>
             </div>
 
-            {renderSidebarNav(true)}
+            {renderSidebarNav(true, false)}
             <div className="border-t border-[#222836] p-3 pb-safe space-y-1.5">
               {isPresidentLocked && (
                 <div className="flex items-center gap-2 px-3 py-1 text-[11px] text-[#737C91]">
@@ -2839,22 +3235,6 @@ export default function App() {
                   Escolher Nova Escola
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileNavOpen(false);
-                  setInGameEditorOpen(true);
-                }}
-                className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-lg border border-[#222836] bg-[#10141E] px-3 py-2 text-xs font-medium text-[#C6CBD6] hover:text-[#F2D675] cursor-pointer"
-              >
-                <span className="flex items-center gap-2">
-                  <Sliders className="h-3.5 w-3.5 shrink-0 text-[#D4AF37]" />
-                  Editor & Mods
-                </span>
-                {state.altaCupulaMod?.enabled && (
-                  <span className="font-mono text-[10px] font-semibold text-emerald-400">ON</span>
-                )}
-              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -2980,6 +3360,8 @@ export default function App() {
             <SchoolDashboard
               state={state}
               schoolId={managedSchoolId}
+              initialSubTab={schoolSubTab}
+              onSubTabChange={setSchoolSubTab}
               onChooseEnredo={handleChooseEnredo}
               onChooseSamba={handleChooseSamba}
               onDelegateSambaToDirector={handleDelegateSambaToDirector}
@@ -3070,6 +3452,12 @@ export default function App() {
               state={state}
               managedSchoolId={managedSchoolId}
               initialSubTab={activeTab === 'regulation' ? 'regulation' : leagueSubTab}
+              onSubTabChange={(next) => {
+                setLeagueSubTab(next);
+                if (activeTab === 'regulation' && next !== 'regulation') {
+                  setActiveTab('council');
+                }
+              }}
               onRunElection={handleRunCouncilElection}
               onLobby={handlePoliticalLobby}
               onHoldViradaPlenary={handleHoldViradaPlenary}
