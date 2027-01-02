@@ -136,7 +136,7 @@ export function CarnavalescoHistoryContent({
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#D4AF37]">
-                <span>{isPlayerPro ? 'Carnavalesco(a) · Jogador' : 'Carnavalesco(a) · IA'}</span>
+                <span>{isPlayerPro ? 'Carnavalesco(a) · Jogador' : 'Carnavalesco(a) · Autônomo'}</span>
                 <span aria-hidden="true">·</span>
                 <span>Origem {professional.cityOrigin}</span>
                 <span aria-hidden="true">·</span>

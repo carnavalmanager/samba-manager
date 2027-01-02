@@ -241,11 +241,11 @@ export function ParadeDrawPanel({
         </div>
       )}
 
-      {/* Propostas de troca enviadas por escolas da IA durante a janela de Abril */}
+      {/* Propostas de troca enviadas por coirmãs durante a janela de Abril */}
       {isSwapWindowOpen && canActHere && pendingOffers.length > 0 && onRespondParadeSwapOffer && (
         <div className="space-y-2.5">
           <div className="text-xs font-semibold text-[#F2D675]">
-            Propostas de Troca de Posição Recebidas da IA ({pendingOffers.length})
+            Propostas de Troca de Posição Recebidas ({pendingOffers.length})
           </div>
           {pendingOffers.map((offer) => {
             const fromSchool = state.schools[offer.fromSchoolId];
@@ -385,7 +385,7 @@ export function ParadeDrawPanel({
                             : 'text-red-400'
                       }`}
                     >
-                      Chance de aceite (IA): {swapPreview.acceptanceChance}%
+                      Chance de aceite: {swapPreview.acceptanceChance}%
                     </span>
                   </div>
                   <div className="text-[#C6CBD6]">{swapPreview.reason}</div>
@@ -489,7 +489,7 @@ export function ParadeDrawPanel({
                   {sw.schoolAName} ({sw.oldSlotA}º → {sw.newSlotA}º) ⇄ {sw.schoolBName} ({sw.oldSlotB}º → {sw.newSlotB}º)
                 </span>
                 <span className="rounded bg-[#151924] px-1.5 py-0.5 text-[10px] text-[#D4AF37]">
-                  {sw.initiatedBy === 'player' ? 'Negociação do Jogador' : 'Estratégia IA'}
+                  {sw.initiatedBy === 'player' ? 'Negociação do Jogador' : 'Estratégia Autônoma'}
                 </span>
               </div>
               <div className="mt-0.5 text-[#98A0B3]">{sw.reason}</div>

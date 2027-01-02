@@ -832,10 +832,10 @@ export function SchoolDashboard({
                     </span>
                     ):
                   </span>{' '}
-                  Somente o Presidente IA (<strong>{presidentName}</strong>) executa contratações,
+                  Somente o Presidente Executivo (<strong>{presidentName}</strong>) executa contratações,
                   enredo, barracão e finanças. Você atua no Conselho ({councilOppositionActionsLeft}/
                   {MAX_OPPOSITION_ACTIONS_PER_SEASON} votos/fiscalizações), envia sugestões formais ao
-                  Presidente IA e poderá concorrer de volta à Presidência na próxima eleição.
+                  Presidente Executivo e poderá concorrer de volta à Presidência na próxima eleição.
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -2337,7 +2337,7 @@ export function SchoolDashboard({
                   Autonomia do Diretor de Carnaval ({hiredDirector ? `${hiredDirector.name} · OVR ${hiredDirector.overall}` : 'Comissão Interina'}):{' '}
                 </span>
                 Se você não consagrar diretamente o samba campeão até o encerramento de Outubro,{' '}
-                <strong className="text-[#F2D675]">{hiredDirector?.name ?? 'o Diretor de Carnaval (IA)'}</strong>{' '}
+                <strong className="text-[#F2D675]">{hiredDirector?.name ?? 'o Diretor de Carnaval'}</strong>{' '}
                 fará a escolha automaticamente ao entrar em Novembro, avaliando o perfil do enredo, a
                 qualidade técnica das obras e a disputa interna da quadra.
               </div>
@@ -2567,7 +2567,7 @@ export function SchoolDashboard({
               <Paintbrush className="mt-0.5 h-4 w-4 shrink-0 text-[#F2D675]" />
               <div>
                 <span className="font-semibold text-[#F2D675]">
-                  Barracão gerido exclusivamente pelo Carnavalesco IA ·{' '}
+                  Barracão gerido exclusivamente pelo Carnavalesco Autônomo ·{' '}
                 </span>
                 {hiredCarnavalesco ? (
                   <>

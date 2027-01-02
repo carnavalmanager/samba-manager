@@ -420,7 +420,7 @@ export function LeagueGovernanceExtras({
                     </strong>
                   </div>
                   <div>
-                    <span className="text-[#7B849B]">Risco de Rescisão (IA):</span>{' '}
+                    <span className="text-[#7B849B]">Risco de Rescisão:</span>{' '}
                     <strong
                       className={`font-mono ${
                         liveAudit.rescissionRiskPct >= 55
@@ -539,7 +539,7 @@ export function LeagueGovernanceExtras({
                           Caixinha liga: -{formatCurrency(of.leagueFundFee)}
                         </div>
                         <div className="text-[#98A0B3] text-[10px]">
-                          Caixa mín. exigido: {Math.round(of.minFundRatioRequired * 100)}% · Interesse IA:{' '}
+                          Caixa mín. exigido: {Math.round(of.minFundRatioRequired * 100)}% · Interesse Coirmãs:{' '}
                           {of.aiInterestScore ?? 75}%
                         </div>
                       </div>

@@ -506,7 +506,7 @@ export function LeagueAppealsPanel({
         <div className="flex items-center gap-2 rounded-xl border border-[#252B3B] bg-[#11141C] px-4 py-3 text-xs text-[#98A0B3]">
           <Lock className="h-4 w-4 shrink-0 text-[#D4AF37]" />
           <span>
-            No modo Carnavalesco, as escolas da IA votam automaticamente nas plenárias e apenas
+            No modo Carnavalesco, as coirmãs votam automaticamente nas plenárias e apenas
             presidentes protocolam recursos ou falam à imprensa.
           </span>
         </div>
@@ -1129,13 +1129,13 @@ export function DiplomacyPanel({
         })}
       </div>
 
-      {/* Movimentações Diplomáticas Autônomas entre Escolas (IA <-> IA) */}
+      {/* Movimentações Diplomáticas Autônomas entre Escolas */}
       <section className="rounded-xl border border-[#252B3B] bg-[#11141C] p-4 sm:p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="flex items-center gap-2 text-sm font-semibold text-[#F1EFEA]">
               <Handshake className="h-4 w-4 shrink-0 text-[#D4AF37]" />
-              Movimentações Diplomáticas entre Coirmãs (IA)
+              Movimentações Diplomáticas entre Coirmãs
             </h3>
             <p className="mt-0.5 text-xs text-[#98A0B3]">
               Alianças, pactos de sobrevivência, visitas de quadra, atritos pós-apuração e
@@ -1161,7 +1161,7 @@ export function DiplomacyPanel({
           if (leagueEvents.length === 0) {
             return (
               <div className="rounded-lg border border-white/[0.06] bg-[#0B0E14] px-3.5 py-4 text-xs text-[#7B849B]">
-                As primeiras articulações diplomáticas autônomas entre escolas controladas pela IA
+                As primeiras articulações diplomáticas autônomas entre as escolas
                 serão registradas na virada da temporada e após as apurações.
               </div>
             );

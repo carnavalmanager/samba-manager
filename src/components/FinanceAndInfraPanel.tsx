@@ -224,7 +224,7 @@ export function FinanceAndInfraPanel({
               </div>
               <p className="text-xs italic text-[#C6CBD6]">{inv.message}</p>
               <p className="text-[11px] text-[#7B849B]">
-                Aviso: Patronos são geridos exclusivamente pela IA e podem tentar influenciar notas na apuração (com risco de investigação e punição pelo Ministério Público).
+                Aviso: Patronos são geridos de forma autônoma e podem tentar influenciar notas na apuração (com risco de investigação e punição pelo Ministério Público).
               </p>
               {canManage && (
                 <div className="flex flex-wrap gap-2 pt-1">
@@ -285,7 +285,7 @@ export function FinanceAndInfraPanel({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
               <Sparkles className="h-4 w-4" />
-              Patrono / Contraventor (IA)
+              Patrono / Contraventor (Gestão Especializada)
             </div>
             {patron && canManage && (
               <button
@@ -315,7 +315,7 @@ export function FinanceAndInfraPanel({
             </div>
           ) : (
             <p className="mt-3 text-xs text-[#98A0B3]">
-              A {school.shortName} atua de forma independente. Convites de patronos (100% IA, exclusivos por escola e focados apenas na <strong>1ª e 2ª divisões</strong>) chegam após as apurações nos meses de <strong>Abril e Maio</strong>.
+              A {school.shortName} atua de forma independente. Convites de patronos (exclusivos por escola e focados apenas na <strong>1ª e 2ª divisões</strong>) chegam após as apurações nos meses de <strong>Abril e Maio</strong>.
             </p>
           )}
         </div>

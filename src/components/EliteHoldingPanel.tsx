@@ -560,7 +560,7 @@ export function EliteHoldingPanel({
         </section>
       )}
 
-      {/* BANNER: PEDIDOS DE ESCOLAS IA AGUARDANDO VOTO DO JOGADOR (quando jogador integra a Holding) */}
+      {/* BANNER: PEDIDOS DE ESCOLAS AGUARDANDO VOTO DO JOGADOR (quando jogador integra a Holding) */}
       {pendingPlayerVotes.length > 0 && canAct && (
         <section className="rounded-xl border border-sky-500/40 bg-sky-500/[0.06] p-5 space-y-4">
           <div className="flex items-center gap-2 text-xs font-semibold text-sky-300">
@@ -805,7 +805,7 @@ export function EliteHoldingPanel({
             )}
           </section>
 
-          {/* Histórico de Votações Secretas de Ingresso (Jogador e IA) */}
+          {/* Histórico de Votações Secretas de Ingresso (Jogador e Coirmãs) */}
           <section className="rounded-xl border border-[#222836] bg-[#10131B] p-5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">

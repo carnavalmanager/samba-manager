@@ -665,7 +665,7 @@ export function SchoolBoardPanel({
                       <div className="border-t border-white/[0.06] pt-3 space-y-2">
                         <div className="flex items-center justify-between gap-2 text-[11px]">
                           <span className="font-semibold text-sky-300">
-                            Sugestões Formais ao Presidente IA ({school.presidentName})
+                            Sugestões Formais ao Presidente Executivo ({school.presidentName})
                           </span>
                           <span className="font-mono tabular-nums text-[#98A0B3]">
                             {suggestionAvail.remaining}/{MAX_COUNSELOR_SUGGESTIONS_PER_SEASON} em{' '}
@@ -674,7 +674,7 @@ export function SchoolBoardPanel({
                         </div>
                         <p className="text-[11px] text-[#8A93A8]">
                           Como conselheiro, você não executa funções presidenciais diretamente; pode
-                          enviar recomendações formais para o Presidente IA avaliar e decidir acatar.
+                          enviar recomendações formais para o Presidente Executivo avaliar e decidir acatar.
                         </p>
                         <div className="space-y-1.5">
                           {(
@@ -717,7 +717,7 @@ export function SchoolBoardPanel({
                         {suggestionAvail.recentSuggestions.length > 0 && (
                           <div className="space-y-1 pt-1">
                             <div className="text-[10px] font-semibold uppercase tracking-wide text-[#7B849B]">
-                              Respostas da Presidência (IA)
+                              Respostas da Presidência
                             </div>
                             {suggestionAvail.recentSuggestions.slice(0, 3).map((rec) => (
                               <div

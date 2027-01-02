@@ -287,7 +287,7 @@ export function RegulationEditor({
         </div>
       </div>
 
-      {/* Propostas pendentes protocoladas por escolas do Conselho (IA) para votação de TODO o grupo */}
+      {/* Propostas pendentes protocoladas por escolas do Conselho para votação de TODO o grupo */}
       {pendingAiProposals.map((prop) => (
         <section
           key={prop.id}

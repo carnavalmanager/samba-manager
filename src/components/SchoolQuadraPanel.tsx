@@ -292,7 +292,7 @@ export function SchoolQuadraPanel({
           <div className="rounded-xl border border-[#252B3B] bg-[#11141C] p-5">
             <h4 className="flex items-center gap-2 text-sm font-semibold text-[#F7F5F0]">
               <Shield className="h-4 w-4 text-[#D4AF37]" />
-              Patrono / Contraventor (Dinâmica IA)
+              Patrono / Contraventor (Dinâmica Especializada)
             </h4>
             {patron ? (
               <div className="mt-3 rounded-lg border border-amber-500/35 bg-amber-500/8 p-3 text-xs">
@@ -362,12 +362,12 @@ export function SchoolQuadraPanel({
         </div>
       </div>
 
-      {/* Estado compactado do Motor Binário de IA */}
+      {/* Estado compactado do Motor Binário Automatizado */}
       <div className="rounded-xl border border-[#252B3B] bg-[#0D1017] px-4 py-3">
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <span className="inline-flex items-center gap-1.5 font-medium text-[#C6CBD6]">
             <Cpu className="h-3.5 w-3.5 text-[#D4AF37]" />
-            Perfil do Motor Binário de IA
+            Perfil do Motor Binário Automatizado
           </span>
           <span className="font-mono text-[10px] text-[#667085]">
             {formatBitmaskBinary(profile.aiBitmask)}

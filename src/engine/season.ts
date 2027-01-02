@@ -1892,7 +1892,21 @@ export function advanceToNextSeason(state: GameState): GameState {
     for (let i = 0; i < order.length; i++) {
       const divId = order[i];
       const div = divisions[divId];
-      const results = state.currentResults[divId] ?? [];
+      const histEntry = state.history.find((h) => h.year === state.year && h.divisionId === divId);
+      const results =
+        (state.currentResults[divId] && state.currentResults[divId].length > 0)
+          ? state.currentResults[divId]
+          : histEntry
+            ? histEntry.standings.map((st) => ({
+                schoolId: st.schoolId,
+                rank: st.rank,
+                finalTotalTenths: st.finalTotalTenths,
+                totalPenaltyTenths: st.totalPenaltyTenths,
+                isTied: st.isTied,
+                status: st.status,
+                quesitos: {},
+              }))
+            : [];
       if (results.length === 0) continue;
 
       const upperId = i > 0 ? order[i - 1] : null;

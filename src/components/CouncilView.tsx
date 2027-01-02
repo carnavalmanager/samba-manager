@@ -261,7 +261,7 @@ export function CouncilView({
                 {isCarnavalesco
                   ? 'Carnavalesco(a) · Apenas presidentes da Holding integram o Conselho'
                   : state.presidency?.councilOppositionMode && !state.directorMode
-                    ? `Conselheiro Deliberativo (${managedSchool.shortName}) · Presidência da escola sob gestão da IA`
+                    ? `Conselheiro Deliberativo (${managedSchool.shortName}) · Presidência da escola sob gestão executiva`
                     : !isPlayerInThisLeague
                       ? `Você preside ${managedSchool.shortName} (${getLeagueDisplayAcronym(state, managedDiv.leagueId)})`
                       : playerIsTop
@@ -926,7 +926,7 @@ export function CouncilView({
 
 
 
-      {/* SUB-ABA: ATAS DAS PLENÁRIAS (3 ANOS · MEMÓRIA POLÍTICA DA IA) */}
+      {/* SUB-ABA: ATAS DAS PLENÁRIAS (3 ANOS · MEMÓRIA POLÍTICA) */}
       {subTab === 'minutes' && (() => {
         const recentMinutes = prunePlenaryHistory(council?.plenaryHistory, state.year);
         return (
@@ -937,7 +937,7 @@ export function CouncilView({
               Atas das Plenárias · {league.acronym} ({recentMinutes.length})
             </h2>
             <p className="mt-0.5 text-xs text-[#7B849B]">
-              Histórico mantido por {PLENARY_MINUTES_RETENTION_YEARS} anos · As escolas da IA consultam estas atas para retribuir alianças ou cobrar votos contrários.
+              Histórico mantido por {PLENARY_MINUTES_RETENTION_YEARS} anos · As coirmãs consultam estas atas para retribuir alianças ou cobrar votos contrários.
             </p>
           </div>
           <span className="font-mono text-xs tabular-nums text-[#98A0B3]">

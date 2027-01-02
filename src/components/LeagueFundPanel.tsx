@@ -636,7 +636,7 @@ export function LeagueFundPanel({
         ) : (
           <div className="rounded-lg border border-dashed border-[#252B3B] bg-[#0B0E14]/60 px-4 py-3 text-xs text-[#98A0B3]">
             Nenhuma plenária de acesso/descenso votada recentemente neste grupo. Ajuste as vagas
-            acima dentro do limite da caixinha ou aguarde pautas individuais das escolas da IA em Maio.
+            acima dentro do limite da caixinha ou aguarde pautas individuais das coirmãs em Maio.
           </div>
         )}
       </section>

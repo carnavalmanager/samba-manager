@@ -458,12 +458,7 @@ export function evaluateAltaCupulaSurvivalPressure(
     (shieldProtectedCount >= 2 && (compressionFactor >= 1.2 || pressureScore >= 36)) ||
     (effectiveProtectedCount >= 4 && compressionFactor >= 1.35);
 
-  const desiredStep =
-    !mobilized || !canExpand
-      ? 0
-      : pressureScore >= 72 || shieldProtectedCount >= 6
-        ? 2
-        : 1;
+  const desiredStep = !mobilized || !canExpand ? 0 : 1;
   const recommendedTarget = canExpand
     ? Math.min(resolvedMax, Math.max(targetSchoolCount, groupCount) + desiredStep)
     : targetSchoolCount;

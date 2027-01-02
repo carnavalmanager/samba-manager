@@ -1131,7 +1131,7 @@ export default function App() {
   const isBlockedAsCounselor = () => {
     if (!state.directorMode && isPlayerInCouncilOpposition(state)) {
       notify(
-        'Em mandato de Conselheiro Deliberativo, apenas o Presidente IA executa funções executivas. Envie sugestões formais na aba Diretoria.'
+        'Em mandato de Conselheiro Deliberativo, apenas o Presidente executivo executa funções executivas. Envie sugestões formais na aba Diretoria.'
       );
       return true;
     }
@@ -2026,7 +2026,7 @@ export default function App() {
         recalibratedDivisions > 0 ? ' Envelopes em aberto da apuração atualizados!' : '';
       const blocNote =
         aiReactionNotes.length > 0
-          ? ` Bloco de Sobrevivência da IA protocolou pauta de expansão na plenária (${aiReactionNotes.length} grupo(s))!`
+          ? ` Bloco de Sobrevivência das coirmãs protocolou pauta de expansão na plenária (${aiReactionNotes.length} grupo(s))!`
           : '';
       notify(
         `Alterações aplicadas! Mod Alta Cúpula ATIVO (${activeAltaCount} ${activeAltaCount === 1 ? 'regra vigente' : 'regras vigentes'} em ${finalState.year}).${recalibNote}${blocNote}`
@@ -2053,7 +2053,7 @@ export default function App() {
     preferredProfile?: string
   ) => {
     if (isBlockedAsCounselor()) {
-      return { ok: false, message: 'Apenas o Presidente IA pode alterar a diretoria executiva.' };
+      return { ok: false, message: 'Apenas o Presidente Executivo pode alterar a diretoria executiva.' };
     }
     const res = performPlayerSchoolBoardAction(state, schoolId, action, preferredProfile);
     if (res.ok) {
@@ -3817,7 +3817,7 @@ export default function App() {
         />
       )}
 
-      {/* Modal global de histórico completo de carnavalescos (Jogador e IA) */}
+      {/* Modal global de histórico completo de carnavalescos (Jogador e Autônomos) */}
       {inspectedCarnavalescoId && state.professionals[inspectedCarnavalescoId] && (
         <CarnavalescoHistoryModal
           state={state}

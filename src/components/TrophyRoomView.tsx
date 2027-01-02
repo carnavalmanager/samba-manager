@@ -467,7 +467,7 @@ export function TrophyRoomView({ state, onInspectCarnavalesco }: TrophyRoomViewP
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#252B3B] bg-[#151924] px-4 py-3">
               <div className="flex items-center gap-2 text-sm font-semibold text-[#F7F5F0]">
                 <Palette className="h-4 w-4 text-[#D4AF37]" />
-                Histórico Geral de Carnavalescos (Jogador e IA)
+                Histórico Geral de Carnavalescos (Jogador e Autônomos)
               </div>
               <span className="text-xs text-[#98A0B3]">
                 {carnavalescoRanking.length} profissionais · clique em qualquer linha para abrir notas e títulos

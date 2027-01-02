@@ -684,7 +684,7 @@ export function AltaCupulaEditorPanel({
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold text-amber-100">
-                        Reação da IA na Plenária:{' '}
+                        Reação das Coirmãs na Plenária:{' '}
                         {pressure.mobilized
                           ? `Bloco de Sobrevivência MOBILIZADO (${pressure.unprotectedCount} escolas)`
                           : 'Monitoramento diplomático'}

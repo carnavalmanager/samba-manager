@@ -723,7 +723,7 @@ export function SchoolsDirectoryView({
                     </div>
                   )}
 
-                  {/* Dinâmica de IA: Quadra, Patrono, Patrocinadores e Empréstimos */}
+                  {/* Dinâmica Especializada: Quadra, Patrono, Patrocinadores e Empréstimos */}
                   {(() => {
                     const qProf = computeQuadraProfile(selectedSchool, selectedDiv, state.year);
                     const pat = getSchoolPatron(state, selectedSchool);
@@ -738,7 +738,7 @@ export function SchoolsDirectoryView({
                         <div className="flex items-center justify-between gap-2">
                           <span className="flex items-center gap-1.5 font-semibold text-[#F1EFEA]">
                             <Building2 className="h-3.5 w-3.5 text-[#D4AF37]" />
-                            Quadra &amp; Dinâmica IA
+                            Quadra &amp; Dinâmica Especializada
                           </span>
                           <span className="rounded bg-[#D4AF37]/15 px-2 py-0.5 text-[10px] font-semibold text-[#F2D675]">
                             {qProf.sizeTier} ({qProf.sizeScore})
@@ -812,7 +812,7 @@ export function SchoolsDirectoryView({
                                 {state.schools[quadraModalSchoolId].name}
                               </div>
                               <div className="text-[11px] text-[#98A0B3]">
-                                Dossiê completo de Quadra, Contraventor, Patrocinadores e Empréstimos (IA)
+                                Dossiê completo de Quadra, Contraventor, Patrocinadores e Empréstimos
                               </div>
                             </div>
                           </div>
